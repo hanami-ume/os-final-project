@@ -14,8 +14,8 @@ struct pinfo {
   int state; // same values as enum procstate in proc.h
   int prio;  // current (dynamic) priority, smaller is higher
   int base_prio;
-  int level;    // MLFQ level, 0 is the highest
-  int last_cpu; // cpu it last ran on, -1 if never ran
+  int level;         // MLFQ level, 0 is the highest
+  int last_cpu;      // cpu it last ran on, -1 if never ran
   uint64 runticks;   // timer ticks spent RUNNING (on any cpu)
   uint64 waitticks;  // ticks spent RUNNABLE (global tick clock)
   uint64 nsched;     // times it was picked to run
@@ -70,7 +70,7 @@ struct sched_params {
 #define EV_POLICY  12 // policy-defined event; arg is policy-defined
 
 // "Stop" events end a run interval started by EV_RUN.
-#define EV_IS_STOP(t) \
+#define EV_IS_STOP(t)                                                          \
   ((t) == EV_PREEMPT || (t) == EV_YIELD || (t) == EV_SLEEP || (t) == EV_EXIT)
 
 struct sched_event {

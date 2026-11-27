@@ -55,8 +55,8 @@ print_procs(void)
     struct pinfo *p = &pi[i];
     char *st = (p->state >= 0 && p->state < 6) ? states[p->state] : "?";
     printf("%d  %s  %d  %d  %d  %ld  %ld  %ld  %ld  %ld  %s\n", p->pid, st,
-           p->prio, p->level, p->last_cpu, p->runticks, p->waitticks,
-           p->nsched, p->npreempt, p->migrations, p->name);
+           p->prio, p->level, p->last_cpu, p->runticks, p->waitticks, p->nsched,
+           p->npreempt, p->migrations, p->name);
   }
 }
 

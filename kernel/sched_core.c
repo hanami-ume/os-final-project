@@ -370,8 +370,8 @@ sys_getpinfo(void)
     }
     fill_pinfo(p, &pi);
     release(&p->lock);
-    if (copyout(myproc()->pagetable, myproc()->sz, buf + cnt * sizeof(pi), (char *)&pi,
-                sizeof(pi)) < 0)
+    if (copyout(myproc()->pagetable, myproc()->sz, buf + cnt * sizeof(pi),
+                (char *)&pi, sizeof(pi)) < 0)
       return -1;
     cnt++;
     if (pid != 0)
@@ -399,8 +399,8 @@ sys_getschedstat(void)
     n = sched_ncpu();
   for (i = 0; i < n; i++) {
     cs = cpus[i].stat; // racy snapshot; counters only grow
-    if (copyout(myproc()->pagetable, myproc()->sz, buf + i * sizeof(cs), (char *)&cs,
-                sizeof(cs)) < 0)
+    if (copyout(myproc()->pagetable, myproc()->sz, buf + i * sizeof(cs),
+                (char *)&cs, sizeof(cs)) < 0)
       return -1;
   }
   return n;
@@ -415,7 +415,8 @@ sys_getschedparams(void)
 
   argaddr(0, &buf);
   sched_get_params(&sp);
-  if (copyout(myproc()->pagetable, myproc()->sz, buf, (char *)&sp, sizeof(sp)) < 0)
+  if (copyout(myproc()->pagetable, myproc()->sz, buf, (char *)&sp, sizeof(sp)) <
+      0)
     return -1;
   return 0;
 }
@@ -444,8 +445,8 @@ sys_schedtrace(void)
     release(&trace.lock);
     if (k == 0)
       break;
-    if (copyout(myproc()->pagetable, myproc()->sz, buf + cnt * sizeof(tmp[0]), (char *)tmp,
-                k * sizeof(tmp[0])) < 0)
+    if (copyout(myproc()->pagetable, myproc()->sz, buf + cnt * sizeof(tmp[0]),
+                (char *)tmp, k * sizeof(tmp[0])) < 0)
       return -1;
     cnt += k;
   }

@@ -49,7 +49,10 @@
 
 注意：`pause()` 睡在 `&ticks` 上，每个 tick 都会被唤醒重新检查时间，所以"正在 pause 的进程"可能短暂处于 RUNNABLE。需要稳定 SLEEPING 状态的测试应阻塞在管道上。
 
-**测试的有效性验证（M1 中做过）**：用故意有 bug 的策略确认测试能抓到 bug，例如丢弃 wakeup 的策略（`no_lost_proc`、`trace_events` 等失败或超时）、时钟中断不让出 CPU 的策略（`progress` 失败）。
+**测试的有效性验证（M1 中做过）**：用临时写的策略检验测试本身——
+- 正确的显式 FIFO 队列策略：18/18 通过（同时验证了加锁约定对队列型策略可用）；
+- 丢弃 wakeup 的策略：所有测试失败（shell 的 `wait()` 永远不会被唤醒，全部超时）；
+- 时钟中断不让出 CPU 的策略：`progress` 失败（"child 3 never ran"）；单核时 `kill_running` 也会挂住（死循环子进程永远不被抢占），其余测试照常通过。
 
 ### L2 策略性质（按策略区分，`CPUS=1`）
 
@@ -129,7 +132,9 @@ test rr_slice: FAIL: slice length 3 != timeslice 2 (pid 5)
 
 ## 5. 评分脚本 `grade-lab-sched` ✅
 
-Python 编写，不依赖 MIT 的 `gradelib.py`，思路相同：对每个 suite（一个内核配置 + 一条命令）构建内核、启动 QEMU、等待 shell 提示符、输入命令、在超时前匹配每个测试的 `test <name>: OK`。失败的 suite 的完整输出保存在 `grade-<suite>.out`。
+Python 编写，不依赖 MIT 的 `gradelib.py`，思路相同：对每个 suite（一个内核配置：`SCHED`、`CPUS`、额外 make 变量）构建内核、启动 QEMU、等待 shell 提示符，然后**每个测试作为一条单独的命令**（如 `schedtest progress`）输入，在该测试自己的超时（默认 60 秒）前匹配 `test <name>: OK` 或 `FAIL`。某个测试超时（挂住）后会重启 xv6 再跑下一个，因此一个测试挂住不会拖垮其余测试。有失败的 suite 的完整输出保存在 `grade-<suite>.out`。
+
+CI（`.github/workflows/test.yml`）在上游的 usertests、crash 测试之后运行 `./grade-lab-sched`。
 
 ```bash
 ./grade-lab-sched                  # 所有已存在的策略（kernel/sched_<name>.c）
@@ -143,10 +148,12 @@ make grade GRADEFLAGS="-p orig --usertests"
 输出示例：
 
 ```
-== orig-l1-cpu1 (SCHED=orig CPUS=1: schedtest) ==
-  params           OK
+== orig-l1-cpu1 (SCHED=orig CPUS=1) ==
+  params           OK    (0.5s)
+  accounting       OK    (2.0s)
   ...
-  (13.7s)
+== bugnopre-l1-cpu3 (SCHED=bugnopre CPUS=3) ==
+  progress         FAIL  (7.1s) FAIL: child 3 (pid 14) never ran [user/schedtest.c:117]
 Score: 28/28
 ```
 

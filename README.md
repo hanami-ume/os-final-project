@@ -30,17 +30,23 @@ make qemu CPUS=1     # 单核
 ./test-xv6.py -q usertests   # 回归测试
 ```
 
-调度框架完成后（M1 起）：
+选择调度策略、运行测试：
 
 ```bash
-make qemu SCHED=rr CPUS=1
-make grade
+make qemu SCHED=orig CPUS=1      # SCHED 选择 kernel/sched_<name>.c；参数见 kernel/sched_param.h
+# 在 xv6 中：
+#   schedinfo                    调度参数、每 CPU 统计、进程表
+#   schedtest                    L1 不变量测试
+./grade-lab-sched                # 一键评分（make grade）
+./grade-lab-sched --usertests    # 同时跑上游回归测试
 ```
+
+写一个新策略：见 [doc/sched-api.md §7](doc/sched-api.md)。
 
 ## 进度
 
 - [x] M0 初始化：导入上游 xv6-riscv，规划文档，基线 usertests 通过
-- [ ] M1 调度框架 + 观测接口 + L0/L1 测试
+- [x] M1 调度框架 + 观测接口 + L0/L1 测试 + 评分脚本
 - [ ] M2 RR
 - [ ] M3 Priority
 - [ ] M4 MLFQ

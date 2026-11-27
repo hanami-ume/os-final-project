@@ -28,8 +28,8 @@ struct cpu {
   int intena;             // Were interrupts enabled before push_off()?
 
   // scheduler framework (sched_core.c)
-  int need_resched;     // preempt the running process at the next tick
-  struct cpustat stat;  // per-cpu scheduling statistics
+  int need_resched;    // preempt the running process at the next tick
+  struct cpustat stat; // per-cpu scheduling statistics
 };
 
 extern struct cpu cpus[NCPU];

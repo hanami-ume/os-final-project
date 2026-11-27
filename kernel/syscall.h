@@ -23,10 +23,10 @@
 #define SYS_sync   22
 
 // scheduler framework (sched_core.c)
-#define SYS_getpinfo        23
-#define SYS_getschedstat    24
-#define SYS_getschedparams  25
-#define SYS_schedtrace      26
-#define SYS_schedtrace_ctl  27
-#define SYS_setpriority     28
-#define SYS_getpriority     29
+#define SYS_getpinfo       23
+#define SYS_getschedstat   24
+#define SYS_getschedparams 25
+#define SYS_schedtrace     26
+#define SYS_schedtrace_ctl 27
+#define SYS_setpriority    28
+#define SYS_getpriority    29

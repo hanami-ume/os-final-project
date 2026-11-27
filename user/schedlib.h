@@ -22,14 +22,14 @@
 extern char *sl_test;
 
 // Fail the current test: print "test <name>: FAIL: ..." and exit(1).
-#define CHECK(cond, ...)                         \
-  do {                                           \
-    if (!(cond)) {                               \
-      printf("test %s: FAIL: ", sl_test);        \
-      printf(__VA_ARGS__);                       \
-      printf(" [%s:%d]\n", __FILE__, __LINE__); \
-      exit(1);                                   \
-    }                                            \
+#define CHECK(cond, ...)                                                       \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      printf("test %s: FAIL: ", sl_test);                                      \
+      printf(__VA_ARGS__);                                                     \
+      printf(" [%s:%d]\n", __FILE__, __LINE__);                                \
+      exit(1);                                                                 \
+    }                                                                          \
   } while (0)
 
 // Run fn(arg) as test `name` in a child process, so that a failing CHECK

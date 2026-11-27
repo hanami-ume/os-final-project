@@ -2,7 +2,8 @@
 // See doc/testing.md.
 //
 //   schedtest           run all tests
-//   schedtest <name>    run the tests whose name starts with <name>
+//   schedtest <name>    run test <name> (exact match), or the tests
+//                       whose name starts with <name>
 
 #include "kernel/types.h"
 #include "kernel/stat.h"
@@ -34,8 +35,7 @@ test_params(void)
   CHECK(pi.pid == getpid(), "pinfo pid %d != %d", pi.pid, getpid());
   CHECK(pi.state == PS_RUNNING, "own state %d != RUNNING", pi.state);
   CHECK(pi.nsched >= 1, "own nsched %ld", pi.nsched);
-  CHECK(pi.last_cpu >= 0 && pi.last_cpu < sp->ncpu, "last_cpu %d",
-        pi.last_cpu);
+  CHECK(pi.last_cpu >= 0 && pi.last_cpu < sp->ncpu, "last_cpu %d", pi.last_cpu);
   CHECK(strcmp(pi.name, "schedtest") == 0, "name '%s'", pi.name);
   CHECK(getpinfo(1000000, &pi, 1) == -1, "getpinfo(bad pid) should fail");
   CHECK(getpriority(getpid()) == pi.prio, "getpriority != pinfo.prio");
@@ -82,8 +82,7 @@ test_cpustat(void)
     idle += b[i].idle_ticks - a[i].idle_ticks;
     picks += b[i].picks - a[i].picks;
   }
-  CHECK(idle >= 5 * n, "only %ld idle ticks on %d cpus over 10 ticks", idle,
-        n);
+  CHECK(idle >= 5 * n, "only %ld idle ticks on %d cpus over 10 ticks", idle, n);
   CHECK(picks >= 1, "no picks");
 }
 
@@ -299,9 +298,16 @@ main(int argc, char *argv[])
   char *only = argc > 1 ? argv[1] : 0;
   int run = 0, ok = 0;
 
+  // An exact name selects one test; otherwise the argument is a prefix.
+  int exact = 0;
+  for (int i = 0; only && i < NELEM(tests); i++)
+    if (strcmp(tests[i].name, only) == 0)
+      exact = 1;
+
   printf("schedtest: policy=%s ncpu=%d\n", params()->policy, params()->ncpu);
   for (int i = 0; i < NELEM(tests); i++) {
-    if (only && !startswith(tests[i].name, only))
+    if (only && (exact ? strcmp(tests[i].name, only) != 0
+                       : !startswith(tests[i].name, only)))
       continue;
     run++;
     ok += run_test(tests[i].name, tests[i].fn);
