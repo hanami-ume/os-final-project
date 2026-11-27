@@ -13,6 +13,7 @@
 | [doc/lab8-requirements.md](doc/lab8-requirements.md) | Lab 8 课件要求梳理 |
 | [doc/sched-api.md](doc/sched-api.md) | 调度框架接口与加锁约定（草案） |
 | [doc/testing.md](doc/testing.md) | 测试设计与评分方案 |
+| [doc/policies.md](doc/policies.md) | 各调度策略的设计说明 |
 
 ## 环境
 
@@ -37,6 +38,7 @@ make qemu SCHED=orig CPUS=1      # SCHED 选择 kernel/sched_<name>.c；参数�
 # 在 xv6 中：
 #   schedinfo                    调度参数、每 CPU 统计、进程表
 #   schedtest                    L1 不变量测试
+#   rrtest                       RR 策略测试（SCHED=rr CPUS=1）
 ./grade-lab-sched                # 一键评分（make grade）
 ./grade-lab-sched --usertests    # 同时跑上游回归测试
 ```
@@ -47,7 +49,7 @@ make qemu SCHED=orig CPUS=1      # SCHED 选择 kernel/sched_<name>.c；参数�
 
 - [x] M0 初始化：导入上游 xv6-riscv，规划文档，基线 usertests 通过
 - [x] M1 调度框架 + 观测接口 + L0/L1 测试 + 评分脚本
-- [ ] M2 RR
+- [x] M2 RR（全局 FIFO 队列 + 固定时间片）
 - [ ] M3 Priority
 - [ ] M4 MLFQ
 - [ ] M5 Per-CPU 队列

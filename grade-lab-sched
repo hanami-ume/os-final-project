@@ -68,8 +68,22 @@ def usertests_suites(policy):
             for cpus in (1, 3)]
 
 
-# Policy-specific suites (rrtest, prtest, mlfqtest, smptest) are added
-# here as they are written.
+# L2: policy-specific tests. Each policy is also graded with a
+# non-default parameter, so that hard-coded values are caught.
+RR = ["rr_slice", "rr_fair", "rr_order", "rr_sleep_reset"]
+
+
+def l2_suites(policy):
+    if policy == "rr":
+        return [Suite("rr-l2-cpu1", "rr", 1, "rrtest",
+                      [Test(t, "rrtest " + t, points=2) for t in RR]),
+                Suite("rr-l2-cpu1-ts4", "rr", 1, "rrtest",
+                      [Test(t, "rrtest " + t, timeout=90) for t in RR],
+                      make={"TIMESLICE": "4"})]
+    return []
+
+
+# prtest, mlfqtest and smptest suites are added as they are written.
 POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
 
 
@@ -229,6 +243,7 @@ def main():
                 sys.exit(1)
             continue
         suites += l1_suites(p)
+        suites += l2_suites(p)
         if args.usertests:
             suites += usertests_suites(p)
 
