@@ -1,6 +1,8 @@
 # 调度框架接口（草案 v0）
 
-> 状态：**草案**。M2（RR）实现后根据体验修订并冻结。冻结后修改需框架负责人评审。
+> 状态：**v1（M1 已实现）**。M2（RR）实现后根据体验修订并冻结。冻结后修改需框架负责人评审。
+>
+> 代码：`kernel/sched.h`（策略接口）、`kernel/schedinfo.h`（用户态可见的观测结构）、`kernel/sched_core.c`（框架）、`kernel/sched_param.h`（可调参数）、`kernel/sched_orig.c`（基线策略，也是最小的策略示例）。
 
 设计原则：**框架负责机制，策略只负责"谁在队列里、下一个选谁"**。
 
@@ -10,69 +12,30 @@
 
 ## 1. 策略接口
 
-```c
-// kernel/sched.h
+完整定义见 `kernel/sched.h`。回调一览：
 
-// enqueue 的原因
-#define ENQ_NEW     1   // userinit / fork：第一次变成 RUNNABLE
-#define ENQ_WAKEUP  2   // wakeup / kkill：SLEEPING -> RUNNABLE
-#define ENQ_PREEMPT 3   // 时间片用完或被更高优先级抢占
-#define ENQ_YIELD   4   // 主动 yield（预留，目前 xv6 中没有用户可见的 yield）
+| 回调 | 必须实现 | 调用时机 | 调用时持有的锁 |
+|---|---|---|---|
+| `init()` | 否 | 启动时在 CPU0 上调用一次（第一个进程创建之前） | 无 |
+| `proc_init(p, parent)` | 否 | 新进程分配时；框架已把 `prio/base_prio` 设为 `prio_default`、`level` 设为 0、`slice_left` 设为 `timeslice`；`parent` 为 0 表示第一个进程 | `p->lock` |
+| `enqueue(p, flags)` | **是** | `p` 刚变成 RUNNABLE；`flags` 为 `ENQ_NEW/ENQ_WAKEUP/ENQ_PREEMPT/ENQ_YIELD` | `p->lock` |
+| `dequeue(p)` | 否 | 把 RUNNABLE 的 `p` 从队列移走（迁移等） | `p->lock` |
+| `pick_next(cpu)` | **是** | 为 `cpu` 选下一个进程并**从队列摘下**；无则返回 0 | 无 |
+| `tick(cur)` | **是** | 当前 CPU 时钟中断、`cur` 正在运行；返回 1 表示让出 CPU | `cur->lock` |
+| `should_preempt(cur, newp)` | 否 | `newp` 刚变成 RUNNABLE，对每个正在运行的 `cur` 询问是否抢占 | `newp->lock` |
+| `periodic(now)` | 否 | CPU0 每 tick 一次（aging、boost） | 无 |
+| `steal(cpu)` | 否 | 本地 `pick_next` 返回 0 后调用，语义同 `pick_next` | 无 |
+| `setprio(p, prio)` | 否 | `setpriority` 系统调用；不实现则该调用返回 -1 | `p->lock` |
+| `params(out)` | 否 | 导出参数；`policy/ncpu/tick_interval` 由框架填写，其余初始为 0 | 无 |
 
-struct sched_policy {
-  const char *name;
+策略对象的命名约定：`struct sched_policy sched_<name>`，对应文件 `kernel/sched_<name>.c`，用 `make SCHED=<name>` 选择。
 
-  void (*init)(void);
+`struct proc` 中新增两组字段，都由 `p->lock` 保护：
 
-  // p 刚变成 RUNNABLE。调用时持有 p->lock。
-  void (*enqueue)(struct proc *p, int flags);
+- `p->se`（`struct sched_entity`）：**策略私有**，框架只负责初始化，并把 `prio/base_prio/level` 通过 `getpinfo` 导出。包括 `prio`、`base_prio`、`level`、`slice_left`、`cpu_hint`、`on_rq`、`rq_next/rq_prev`（显式队列链表）、`priv[4]`（其他私有数据）。
+- `p->acct`（`struct sched_acct`）：**框架记账**，策略不得修改。
 
-  // p 不再需要留在队列中（如被迁移）。调用时持有 p->lock。可选。
-  void (*dequeue)(struct proc *p);
-
-  // 为 cpu 选出下一个要运行的进程，并把它从队列中摘下。
-  // 调用时不持有任何 p->lock。没有可运行进程时返回 0。
-  // 返回后框架会 acquire(&p->lock) 并再次检查 p->state == RUNNABLE。
-  struct proc *(*pick_next)(int cpu);
-
-  // 当前 CPU 的时钟中断，cur 正在运行。调用时持有 cur->lock。
-  // 返回 1 表示需要重新调度（框架随后让 cur 让出 CPU）。
-  int (*tick)(struct proc *cur);
-
-  // newp 刚变成 RUNNABLE，是否应抢占正在运行的 cur。可选（默认不抢占）。
-  // 抢占在 cur 所在 CPU 的下一个 tick 生效（xv6 无 IPI）。
-  int (*should_preempt)(struct proc *cur, struct proc *newp);
-
-  // 只在 CPU0 每个 tick 调用一次：aging、MLFQ boost 等全局维护。
-  // 调用时不持有任何锁，需要时自行逐个 acquire(&p->lock)。可选。
-  void (*periodic)(uint64 now);
-
-  // 本地无进程可运行时尝试从其他 CPU 偷一个。语义同 pick_next。可选。
-  struct proc *(*steal)(int thief_cpu);
-
-  // 用户设置优先级。调用时持有 p->lock。可选（不支持则 setpriority 返回 -1）。
-  int (*setprio)(struct proc *p, int prio);
-
-  // 导出参数，供测试计算预期值。
-  void (*params)(struct sched_params *out);
-};
-
-extern struct sched_policy *cur_policy;   // 由 Makefile 的 SCHED=xxx 选择
-```
-
-`struct proc` 中为策略预留的字段（策略私有，框架不解释）：
-
-```c
-  // 调度策略私有字段：由当前持有 p->lock 的代码访问
-  int prio;            // 当前（动态）优先级，数值越小越高；不支持优先级的策略为 0
-  int base_prio;       // 静态优先级
-  int level;           // MLFQ 级别，非 MLFQ 为 0
-  int slice_left;      // 剩余时间片（tick）
-  int cpu_hint;        // 期望运行的 CPU（亲和性），-1 表示无
-  struct proc *rq_next, *rq_prev;  // 显式队列链表指针
-  int on_rq;           // 是否在某个就绪队列中
-  uint64 sched_priv[2];// 其他私有数据
-```
+`struct cpu` 中新增 `need_resched`（抢占请求）和 `stat`（`struct cpustat`）。
 
 `prio` 和 `level` 同时也通过 `getpinfo` 导出，作为测试判断依据。语义约定：**`prio` 数值越小优先级越高；`level` 0 为最高级**。
 
@@ -83,7 +46,8 @@ extern struct sched_policy *cur_policy;   // 由 Makefile 的 SCHED=xxx 选择
 | USED → RUNNABLE（第一个进程） | `proc.c: userinit` | 初始化策略字段，`enqueue(p, ENQ_NEW)` |
 | USED → RUNNABLE（fork） | `proc.c: kfork`（`np->state = RUNNABLE`） | 同上；然后 `should_preempt(cur, np)` |
 | RUNNABLE → RUNNING | `proc.c: scheduler` | `pick_next` / `steal` → 加锁复查 → trace RUN → swtch |
-| RUNNING → RUNNABLE（时钟） | `trap.c: usertrap / kerneltrap` 中 `which_dev == 2` | 记账 → `tick(cur)` 返回 1 或有挂起的抢占请求时，`enqueue(cur, ENQ_PREEMPT)` 并让出 CPU |
+| RUNNING → RUNNABLE（时钟） | `trap.c: usertrap / kerneltrap` 中 `which_dev == 2` → `sched_clock()` | `runticks++` → `tick(cur)` 返回 1 或本 CPU `need_resched` 时，`sched_yield(ENQ_PREEMPT)`；没有进程在运行时记为 idle tick |
+| RUNNING → RUNNABLE（主动） | `proc.c: yield` → `sched_yield(ENQ_YIELD)` | 目前内核中没有调用者，预留 |
 | RUNNING → SLEEPING | `proc.c: sleep` | trace SLEEP（不入队） |
 | SLEEPING → RUNNABLE | `proc.c: wakeup`、`kkill` | `enqueue(p, ENQ_WAKEUP)`；`should_preempt` |
 | RUNNING → ZOMBIE | `proc.c: kexit` | trace EXIT（不入队） |
@@ -101,7 +65,7 @@ extern struct sched_policy *cur_policy;   // 由 Makefile 的 SCHED=xxx 选择
 | 回调 | 调用时持有 | 策略内部允许 |
 |---|---|---|
 | `enqueue` / `dequeue` / `setprio` | `p->lock` | 获取**自己的**队列锁，返回前释放 |
-| `tick` | `cur->lock` | 只修改 `cur` 的字段 |
+| `tick` | `cur->lock` | 只修改 `cur` 的字段；可以获取自己的队列锁 |
 | `pick_next` / `steal` | 无 | 获取队列锁；**同一时刻最多持有一把队列锁** |
 | `periodic` | 无 | 逐个 `acquire(&p->lock)`；如需队列锁，按 `p->lock → rq_lock` 的顺序 |
 | `should_preempt` | `newp->lock` | 只读 `cur` 的 `prio`/`level`（允许读到略旧的值） |
@@ -168,16 +132,22 @@ struct sched_event {     // trace 事件
   int arg;               // 视 type 而定：新优先级/级别/来源 CPU 等
 };
 
-int getpinfo(struct pinfo *buf, int n);          // 返回进程数
-int getschedstat(struct cpustat *buf, int n);    // 返回 CPU 数
+int getpinfo(int pid, struct pinfo *buf, int n); // pid==0：所有进程（最多 n 个）；否则只返回该进程。返回条数，失败 -1
+int getschedstat(struct cpustat *buf, int n);    // 返回在线 CPU 数（最多 n）
 int getschedparams(struct sched_params *out);
 int schedtrace(struct sched_event *buf, int n);  // 导出并清空 trace，返回条数；溢出时返回 -1
-int schedtrace_ctl(int on);                      // 开关 trace（默认关）
+int schedtrace_ctl(int cmd);                     // TRACE_OFF 停止；TRACE_ON 清空并开始；TRACE_DROPPED 返回丢弃的事件数
 int setpriority(int pid, int prio);
 int getpriority(int pid);
 ```
 
-trace 是内核中固定大小的环形缓冲区（例如 4096 条），用一把单独的自旋锁保护。trace 默认关闭，测试需要时打开，避免影响 usertests 性能。
+结构体的准确定义以 `kernel/schedinfo.h` 为准（上面是摘要）。
+
+trace 是内核中 8192 条的 FIFO，用一把单独的自旋锁保护；满了以后新事件被丢弃并计数（`TRACE_DROPPED`），因此测试可以判断 trace 是否完整。trace 默认关闭，测试需要时打开。事件同时记录全局 tick 和 `time` CSR（10 MHz）。
+
+**trace 顺序保证**：一次运行区间的结束事件（PREEMPT/YIELD/SLEEP/EXIT）在 `p->lock` 保护下、`swtch` 之前记录；下一次 RUN 在另一个（或同一个）CPU 拿到 `p->lock` 之后记录。所以对同一个 pid，缓冲区中的顺序就是真实的发生顺序，`trace_check_runs()` 可以据此检查"同一进程不会同时在两个 CPU 上运行"。
+
+策略可以调用 `sched_trace(EV_DEMOTE/EV_BOOST/EV_PRIO/EV_POLICY, p, arg)` 记录自己的事件。
 
 ## 5. 编译配置
 
@@ -189,9 +159,18 @@ make qemu SCHED=mlfq TICK_INTERVAL=100000
 
 Makefile 将 `SCHED` 转换为 `-DSCHED_POLICY=sched_<name>` 并只链接对应的策略文件。各策略的可调参数集中定义在 `kernel/sched_param.h`，并通过 `getschedparams` 导出，**测试不得写死参数**。
 
-## 6. 未决问题（M1/M2 中决定）
+## 6. M1 中已决定的问题
 
-- `tick()` 调用时是否持有 `cur->lock`：持有更安全，但每个 tick 多一次加锁。
-- `waitticks` 的统计方式：CPU0 每 tick 扫描全表（O(NPROC)），还是在入队/出队时记录时间戳求差。后者开销小，倾向后者。
-- 抢占请求的表示：每 CPU 一个 `need_resched` 标志，还是每进程一个。
-- 是否需要 `trylock` 原语（work stealing 中避免长时间自旋）。
+- `tick()` 调用时**持有** `cur->lock`。
+- `waitticks` 用时间戳求差：变成 RUNNABLE 时记 `rq_since`，被选中时累加 `ticks - rq_since`；`getpinfo` 对仍在等待的进程补上当前这段。
+- 抢占请求用**每 CPU** 的 `need_resched`，由 `check_preempt()` 设置，在该 CPU 下一个 tick 生效，被选中运行新进程时清零。
+- 提供 `rq_lock()`（统计自旋次数到 `cpustat.rq_spins`）、`rq_unlock()`、`rq_trylock()`。策略的队列锁应当使用它们，否则锁竞争不会被统计。
+- `params.timeslice == 0` 表示策略不按时间片轮转（如非抢占优先级），L1 的 `progress` 测试会跳过。
+
+## 7. 写一个新策略
+
+1. 新建 `kernel/sched_<name>.c`，定义 `struct sched_policy sched_<name>`，至少实现 `enqueue`、`pick_next`、`tick`，最好实现 `params`。可以复制 `sched_orig.c` 作为起点。
+2. 不要修改 `p->state`、`p->acct`、`c->proc`；不要调用 `sched()`。
+3. 遵守 §3 的加锁约定。
+4. `make qemu SCHED=<name> CPUS=1`，在 xv6 中运行 `schedinfo`、`schedtest`。
+5. `./grade-lab-sched -p <name>`（加 `--usertests` 跑回归）。

@@ -24,6 +24,19 @@ int getpid(void);
 char *sys_sbrk(int, int);
 int pause(int);
 int uptime(void);
+
+// scheduler framework (kernel/schedinfo.h)
+struct pinfo;
+struct cpustat;
+struct sched_params;
+struct sched_event;
+int getpinfo(int pid, struct pinfo *, int n);
+int getschedstat(struct cpustat *, int n);
+int getschedparams(struct sched_params *);
+int schedtrace(struct sched_event *, int n);
+int schedtrace_ctl(int cmd);
+int setpriority(int pid, int prio);
+int getpriority(int pid);
 int sync(void);
 
 // ulib.c

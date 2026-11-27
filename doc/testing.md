@@ -31,17 +31,25 @@
 | `usertests -q` | 所有策略、`CPUS=1` 和 `CPUS=3` 下均输出 `ALL TESTS PASSED` |
 | `forktest` | 通过 |
 
-### L1 正确性不变量（与策略无关，所有策略都必须满足）
+### L1 正确性不变量（与策略无关，所有策略都必须满足）✅ M1 已实现
 
-由 `user/schedtest.c` 实现，基于 trace 和计数检查。
+由 `user/schedtest.c` 实现，`CPUS=1` 和 `CPUS=3` 各跑一遍。
 
 | 测试 | 做法 | 判据 |
 |---|---|---|
-| `no_double_run` | `CPUS=3`，开 trace，fork 多个 CPU 密集和 I/O 密集进程混合运行 | 任意时刻同一 pid 不会在两个 CPU 上处于 RUN 区间 |
-| `no_lost_proc` | 反复 fork/exit/sleep/wakeup 压力测试 | fork N 个，`wait` 恰好回收 N 个；无超时 |
-| `progress` | N 个 CPU 密集进程 | 每个进程的 `runticks > 0`（aging 关闭的非抢占优先级策略除外，由 L2 单独测） |
-| `kill_runnable` / `kill_sleeping` | kill 处于不同状态的进程 | 都能被回收 |
-| `accounting` | 一个进程 `spin_ticks(n)` | 其 `runticks` ≈ n（误差 ≤ 1） |
+| `params` | 读 `getschedparams`、`getschedstat`、自身 `getpinfo` | 参数合理；自己的状态是 RUNNING、`last_cpu` 合法、名字正确；非法 pid 返回 -1；`getpriority` 与 `pinfo.prio` 一致 |
+| `accounting` | 单独忙等 10 tick；再 `pause(10)` | 忙等时 `runticks` 增量与经过的 tick 数相差 ≤ 2；睡眠时 `runticks` 增量 ≤ 1，`nsched` 增加 |
+| `cpustat` | `pause(10)`，前后读 `getschedstat` | 空闲 tick 总数 ≥ 5×ncpu；`picks` 增加 |
+| `progress` | 2×ncpu+1 个 CPU 密集子进程跑到同一个截止时间，退出码返回各自的 `runticks` | 每个子进程 `runticks > 0`；`timeslice == 0`（不按时间片轮转的策略）时跳过 |
+| `no_lost_proc` | 5 轮，每轮 fork 20 个子进程（忙等 / 睡眠 / 再 fork 孙进程三种混合） | 每轮恰好回收 20 个，退出码正确，最后没有多余子进程 |
+| `kill_sleeping` | 子进程阻塞在空管道上，kill 它 | kill 前状态为 SLEEPING；能被回收，退出码 -1 |
+| `kill_running` | 子进程死循环，kill 它 | kill 前状态为 RUNNABLE/RUNNING；能被回收，退出码 -1 |
+| `trace_events` | 开 trace，fork 一个 `pause(2)` 后退出的子进程 | trace 中按顺序出现 NEW → RUN → SLEEP → WAKE → RUN → EXIT；运行区间一致 |
+| `no_double_run` | 开 trace，3×ncpu 个子进程（CPU 密集与 I/O 密集混合） | `trace_check_runs`：同一 pid 不会同时在两个 CPU 上运行，同一 CPU 不会同时运行两个 pid，结束事件的 CPU 与开始事件一致；所有子进程都运行过；trace 无丢失 |
+
+注意：`pause()` 睡在 `&ticks` 上，每个 tick 都会被唤醒重新检查时间，所以"正在 pause 的进程"可能短暂处于 RUNNABLE。需要稳定 SLEEPING 状态的测试应阻塞在管道上。
+
+**测试的有效性验证（M1 中做过）**：用故意有 bug 的策略确认测试能抓到 bug，例如丢弃 wakeup 的策略（`no_lost_proc`、`trace_events` 等失败或超时）、时钟中断不让出 CPU 的策略（`progress` 失败）。
 
 ### L2 策略性质（按策略区分，`CPUS=1`）
 
@@ -86,19 +94,29 @@
 | `smp_contention` | 同一负载下 `percpu` 策略的 `rq_spins` 总和显著小于全局队列策略（对比，记录数据，不强制） |
 | `smp_stress` | 长时间混合负载压力测试，无 panic、无死锁、无丢进程 |
 
-## 4. 测试库 `user/schedlib.h`
+## 4. 测试库 `user/schedlib.h` ✅
 
 ```c
-void   spin_ticks(int n);                 // 占用 CPU，直到自身 runticks 增加 n
-void   io_loop(int iters);                // 循环 sleep(1) + 少量计算
-int    spawn(int n, void (*fn)(int idx), int *pids);
-void   reap(int n);
+int    run_test(char *name, void (*fn)(void)); // 在子进程中运行，打印 "test <name>: OK"
+#define CHECK(cond, fmt, ...)                  // 失败时打印 "test <name>: FAIL: ..." 并 exit(1)
+
+int    self_pinfo(struct pinfo *out);
+uint64 self_runticks(void);
 int    pinfo_of(int pid, struct pinfo *out);
-int    trace_collect(struct sched_event *buf, int n);
-int    trace_no_double_run(struct sched_event *ev, int n);
-double jain_index(uint64 *x, int n);      // 用整数运算实现，返回 ×1000 的值
-#define CHECK(cond, fmt, ...)             // 失败时打印 "FAIL: ..." 并 exit(1)
+void   spin_ticks(int n);    // 忙等，直到自己被记了 n 个 tick
+void   spin_until(int n);    // 忙等，直到全局时钟前进 n 个 tick
+void   io_loop(int iters);   // 少量计算 + pause(1)，循环 iters 次
+void   burn(int units);      // 纯计算，不做系统调用
+int    spawn(int n, int (*fn)(int), int *pids); // 子进程 i 以 fn(i) 的返回值退出
+int    reap(int n, int *pids, int *statuses);   // 按 spawn 顺序收集退出码
+struct sched_params *params(void);              // 缓存的调度参数
+void   trace_start(void);
+int    trace_stop(struct sched_event *buf, int max); // 有丢失时返回 -1
+int    trace_check_runs(struct sched_event *ev, int n);
+int    jain_index(uint64 *x, int n);            // ×1000
 ```
+
+只需要链接测试库的程序加入 Makefile 的 `SCHEDLIB_PROGS`。
 
 每个测试程序的输出格式统一为：
 
@@ -107,20 +125,32 @@ test rr_fair: OK
 test rr_slice: FAIL: slice length 3 != timeslice 2 (pid 5)
 ```
 
-## 5. 评分脚本 `grade-lab-sched`
+另有 `user/schedinfo.c`：打印调度参数、每 CPU 统计和进程表（调试用，类似 `ps`）。内核的 Ctrl-P（`procdump`）也会打印每个进程的 prio/level/cpu/run/wait/nsched。
 
-- Python 编写，仿照 MIT `gradelib`：构建内核（带指定的 `SCHED`、`CPUS`）、启动 QEMU、等待 shell 提示符、执行命令、正则匹配结果、超时判失败。
-- 测试矩阵：每个策略只跑与之相关的 L2 测试；L0/L1 对所有策略都跑。
-- 每项测试有分值，最后汇总：
+## 5. 评分脚本 `grade-lab-sched` ✅
+
+Python 编写，不依赖 MIT 的 `gradelib.py`，思路相同：对每个 suite（一个内核配置 + 一条命令）构建内核、启动 QEMU、等待 shell 提示符、输入命令、在超时前匹配每个测试的 `test <name>: OK`。失败的 suite 的完整输出保存在 `grade-<suite>.out`。
+
+```bash
+./grade-lab-sched                  # 所有已存在的策略（kernel/sched_<name>.c）
+./grade-lab-sched -p rr            # 只评某个策略
+./grade-lab-sched --usertests      # 同时跑上游 usertests -q（每个配置约 70 秒）
+./grade-lab-sched --list           # 列出 suite 和测试
+./grade-lab-sched -v               # 显示 QEMU 输出
+make grade GRADEFLAGS="-p orig --usertests"
+```
+
+输出示例：
 
 ```
-== Test rr: rr_fair ==  OK (12.3s)
-== Test rr: rr_slice == OK (8.1s)
-...
-Score: 85/100
+== orig-l1-cpu1 (SCHED=orig CPUS=1: schedtest) ==
+  params           OK
+  ...
+  (13.7s)
+Score: 28/28
 ```
 
-- 上游自带的 `test-xv6.py` 可作为驱动 QEMU 的参考实现（它已实现启动、输入命令、匹配输出）。MIT 的 `gradelib.py` 需要另行获取，或由我们自行实现一个精简版。
+测试矩阵：每个策略都跑 L1（`CPUS=1` 和 `CPUS=3`）；L2/L3 suite 随各策略的测试程序加入（`SUITES` 表）；`--usertests` 时加上 L0。
 
 ## 6. 测试编写分工约束
 

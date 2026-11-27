@@ -28,6 +28,7 @@ main()
     iinit();            // inode table
     fileinit();         // file table
     virtio_disk_init(); // emulated hard disk
+    sched_init();       // scheduler framework and policy
     userinit();         // first user process
 
     __atomic_store_n(&started, 1, __ATOMIC_RELEASE);
@@ -41,5 +42,6 @@ main()
     plicinithart(); // ask PLIC for device interrupts
   }
 
+  sched_cpu_online();
   scheduler();
 }

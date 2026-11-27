@@ -3,6 +3,7 @@
 #include "memlayout.h"
 #include "riscv.h"
 #include "defs.h"
+#include "sched_param.h"
 
 void main();
 void timerinit();
@@ -62,5 +63,5 @@ timerinit()
   w_mcounteren(r_mcounteren() | 2);
 
   // ask for the very first timer interrupt.
-  w_stimecmp(r_time() + 1000000);
+  w_stimecmp(r_time() + TICK_INTERVAL);
 }

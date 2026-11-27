@@ -104,6 +104,10 @@ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
 int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
 void            procdump(void);
 
+// sched_core.c
+void            sched_init(void);
+void            sched_cpu_online(void);
+
 // swtch.S
 void            swtch(struct context*, struct context*);
 
@@ -114,6 +118,8 @@ void            initlock(struct spinlock*, char*);
 void            release(struct spinlock*);
 void            push_off(void);
 void            pop_off(void);
+uint64          acquire_count(struct spinlock*);
+int             tryacquire(struct spinlock*);
 
 // sleeplock.c
 void            acquiresleep(struct sleeplock*);

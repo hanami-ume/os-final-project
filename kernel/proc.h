@@ -1,3 +1,5 @@
+#include "sched.h"
+
 // Saved registers for kernel context switches.
 struct context {
   uint64 ra;
@@ -24,6 +26,10 @@ struct cpu {
   struct context context; // swtch() here to enter scheduler().
   int noff;               // Depth of push_off() nesting.
   int intena;             // Were interrupts enabled before push_off()?
+
+  // scheduler framework (sched_core.c)
+  int need_resched;     // preempt the running process at the next tick
+  struct cpustat stat;  // per-cpu scheduling statistics
 };
 
 extern struct cpu cpus[NCPU];
@@ -101,4 +107,8 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  // p->lock must be held when using these:
+  struct sched_entity se; // scheduling policy fields (sched.h)
+  struct sched_acct acct; // scheduler accounting (sched_core.c)
 };

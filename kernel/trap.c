@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "sched_param.h"
 
 struct spinlock tickslock;
 uint ticks;
@@ -81,9 +82,10 @@ usertrap(void)
   if (killed(p))
     kexit(-1);
 
-  // give up the CPU if this is a timer interrupt.
+  // timer interrupt: accounting, and give up the CPU if the
+  // scheduling policy says so.
   if (which_dev == 2)
-    yield();
+    sched_clock();
 
   prepare_return();
 
@@ -153,9 +155,10 @@ kerneltrap()
     panic("kerneltrap");
   }
 
-  // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2 && myproc() != 0)
-    yield();
+  // timer interrupt: accounting (also of idle ticks when no process
+  // is running), and give up the CPU if the scheduling policy says so.
+  if (which_dev == 2)
+    sched_clock();
 
   // the yield() may have caused some traps to occur,
   // so restore trap registers for use by kernelvec.S's sepc instruction.
@@ -171,12 +174,13 @@ clockintr()
     ticks++;
     wakeup(&ticks);
     release(&tickslock);
+    sched_periodic(ticks);
   }
 
   // ask for the next timer interrupt. this also clears
-  // the interrupt request. 1000000 is about a tenth
-  // of a second.
-  w_stimecmp(r_time() + 1000000);
+  // the interrupt request. TICK_INTERVAL (sched_param.h) defaults
+  // to 1000000, about a tenth of a second.
+  w_stimecmp(r_time() + TICK_INTERVAL);
 }
 
 // check if it's an external interrupt or software interrupt,

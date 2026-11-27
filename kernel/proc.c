@@ -146,6 +146,10 @@ found:
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
 
+  // Scheduling state. allocproc() is called by userinit() (no current
+  // process) and by kfork() (the current process is the parent).
+  sched_proc_init(p, myproc());
+
   return p;
 }
 
@@ -225,7 +229,7 @@ userinit(void)
 
   p->cwd = namei("/");
 
-  p->state = RUNNABLE;
+  sched_make_runnable(p, ENQ_NEW);
 
   release(&p->lock);
 }
@@ -298,7 +302,7 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
-  np->state = RUNNABLE;
+  sched_make_runnable(np, ENQ_NEW);
   release(&np->lock);
 
   return pid;
@@ -356,6 +360,7 @@ kexit(int status)
 
   p->xstate = status;
   p->state = ZOMBIE;
+  sched_trace(EV_EXIT, p, status);
 
   release(&wait_lock);
 
@@ -418,56 +423,7 @@ kwait(uint64 addr)
   }
 }
 
-// Per-CPU process scheduler.
-// Each CPU calls scheduler() after setting itself up.
-// Scheduler never returns.  It loops, doing:
-//  - choose a process to run.
-//  - swtch to start running that process.
-//  - eventually that process transfers control
-//    via swtch back to the scheduler.
-void
-scheduler(void)
-{
-  struct proc *p;
-  struct cpu *c = mycpu();
-
-  c->proc = 0;
-  for (;;) {
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
-    intr_on();
-    intr_off();
-
-    int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
-      }
-      release(&p->lock);
-    }
-    if (found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
-      asm volatile("wfi");
-    }
-  }
-}
+// The per-CPU scheduler loop, scheduler(), is in sched_core.c.
 
 // Switch to scheduler.  Must hold only p->lock
 // and have changed proc->state. Saves and restores
@@ -496,15 +452,12 @@ sched(void)
   mycpu()->intena = intena;
 }
 
-// Give up the CPU for one scheduling round.
+// Voluntarily give up the CPU for one scheduling round.
+// (Timer preemption goes through sched_clock() in sched_core.c.)
 void
 yield(void)
 {
-  struct proc *p = myproc();
-  acquire(&p->lock);
-  p->state = RUNNABLE;
-  sched();
-  release(&p->lock);
+  sched_yield(ENQ_YIELD);
 }
 
 // A fork child's very first scheduling by scheduler()
@@ -566,6 +519,7 @@ sleep(void)
   acquire(&p->lock);
   if (p->chan != 0) {
     p->state = SLEEPING;
+    sched_trace(EV_SLEEP, p, 0);
     sched();
   }
   release(&p->lock);
@@ -587,7 +541,7 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
-        p->state = RUNNABLE;
+        sched_make_runnable(p, ENQ_WAKEUP);
       }
     }
     release(&p->lock);
@@ -611,7 +565,7 @@ kkill(int pid)
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
-        p->state = RUNNABLE;
+        sched_make_runnable(p, ENQ_WAKEUP);
       }
       release(&p->lock);
       return 0;
@@ -697,7 +651,9 @@ procdump(void)
       state = states[p->state];
     else
       state = "???";
-    printk("%d %s %s", p->pid, state, p->name);
+    printk("%d %s %s prio=%d level=%d cpu=%d run=%ld wait=%ld nsched=%ld",
+           p->pid, state, p->name, p->se.prio, p->se.level, p->acct.last_cpu,
+           p->acct.runticks, p->acct.waitticks, p->acct.nsched);
     printk("\n");
   }
 }
