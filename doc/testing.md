@@ -84,7 +84,7 @@ RR 的 L2 suite 用默认时间片和 `TIMESLICE=4` 各跑一遍。测试有效�
 
 `prtest` 不带参数时只运行适用于当前参数的测试。评分时跑 4 个配置：默认（抢占 + aging）、`PREEMPT=0`、`AGING_INTERVAL=0`、`TIMESLICE=4 AGING_INTERVAL=5`。变异测试见 [`policies.md`](policies.md#prio优先级调度m3)。
 
-**MLFQ**（`user/mlfqtest.c`）M4
+**MLFQ**（`user/mlfqtest.c`）✅ M4 已实现
 
 期望值按 `nlevels`、`level_slice[]`、`boost_interval` 计算。boost 的时刻测试无法控制：会被 boost 干扰的测试从 trace 中识别 EV_BOOST，只评判两次 boost 之间的部分（或重试）。
 
@@ -92,11 +92,12 @@ RR 的 L2 suite 用默认时间片和 `TIMESLICE=4` 各跑一遍。测试有效�
 |---|---|---|
 | `mlfq_new_top` | 两个 CPU 密集进程沉到最底层后 fork 新进程：它从 level 0 开始（报告的 level 减去 trace 中它自己的 DEMOTE 次数 == 0），且从 NEW 到 RUN < 0.5 tick。期间有 boost 则重试 | 所有 |
 | `mlfq_demote` | 单个 CPU 密集进程的 DEMOTE 事件依次为 1, 2, …, 最底层（boost 后重新从 1 开始），相邻两次相隔恰好 `level_slice[k]` 个 tick | 所有 |
-| `mlfq_io_stay` | 3 个 CPU 密集进程 + 1 个 I/O 密集进程（`io_loop`）：I/O 进程每次唤醒到运行 < 0.5 tick（boost 之后的一段宽限期不评判），且从未沉到最底层 | 所有 |
-| `mlfq_boost` | 相邻 EV_BOOST 相隔恰好 `boost_interval`；沉到底层的进程在 boost 之后的下一次 DEMOTE 是到 level 1（说明它回到了 level 0） | `boost_interval>0` |
+| `mlfq_bottom_rr` | 两个 CPU 密集进程都沉到最底层后（从 trace 跟踪层级，boost 后重新开始）：每个以 PREEMPT 结束的运行 == `level_slice[bottom]`，两个进程交替运行。测试进程睡在 `wait()` 里（`pause()` 每个 tick 都会醒来并抢占它们） | 所有 |
+| `mlfq_io_stay` | 3 个 CPU 密集进程 + 1 个 I/O 密集进程（`io_loop`）：从 trace 跟踪每个进程的层级，凡是 3 个 CPU 密集进程都在 I/O 进程下方时的唤醒，到运行都 < 0.5 tick（规则 1）；I/O 进程从未沉到最底层 | 所有 |
+| `mlfq_boost` | 相邻 EV_BOOST 相隔恰好 `boost_interval`；沉到底层的进程在 boost 之后的下一次 DEMOTE 是到 level 1（说明它回到了 level 0）。同时有 3 个每个 tick 都醒来的 I/O 进程，保证 boost 时 level 0 有多个排队进程（回归测试，见 policies.md） | `boost_interval>0` |
 | `mlfq_gaming` | 每次在本层配额用完前 1 tick 就 `pause(1)` 的进程，仍然沉到最底层（配额跨睡眠累计） | `nlevels≥3` |
 
-评分时跑默认配置（4 层，配额 1/2/4/8，boost 50）和 `MLFQ_LEVELS=3 MLFQ_SLICE0=2 MLFQ_BOOST=30`。变异测试见 [`policies.md`](policies.md#mlfq多级反馈队列m4)。
+评分时跑默认配置（4 层，配额 1/2/4/8，boost 50）和 `MLFQ_LEVELS=3 MLFQ_SLICE0=2 MLFQ_BOOST=40`。变异测试见 [`policies.md`](policies.md#mlfq多级反馈队列m4)。
 
 ### L3 多核与性能（`CPUS=3`）
 
@@ -126,7 +127,7 @@ int    reap(int n, int *pids, int *statuses);   // 按 spawn 顺序收集退出�
 struct sched_params *params(void);              // 缓存的调度参数
 void   trace_start(void);
 int    trace_stop(struct sched_event *buf, int max); // 有丢失时返回 -1；之后 CHECK 失败会打印这段调度
-int    trace_check_runs(struct sched_event *ev, int n);
+int    trace_check_runs(struct sched_event *ev, int n); // 只看 RUN 和停止事件
 int    jain_index(uint64 *x, int n);            // ×1000
 ```
 

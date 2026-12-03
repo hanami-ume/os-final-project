@@ -43,7 +43,11 @@
 #define MLFQ_LEVELS 4
 #endif
 #ifndef MLFQ_BOOST
-#define MLFQ_BOOST 50
+#define MLFQ_BOOST 50 // ticks between boosts to level 0 (0 = never)
+#endif
+// Allotment of level k is MLFQ_SLICE0 << k ticks.
+#ifndef MLFQ_SLICE0
+#define MLFQ_SLICE0 1
 #endif
 
 #endif

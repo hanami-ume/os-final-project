@@ -25,11 +25,11 @@
 
 - [x] 调度框架 `sched_core.c` + 策略接口 `struct sched_policy`
 - [x] 观测接口：`getpinfo` / `getschedstat` / `schedtrace` / `getschedparams` / `setpriority` / `getpriority`
-- [ ] 策略：`orig`（原版 xv6 行为，作为基线）✅、`rr` ✅、`prio` ✅、`mlfq`
+- [ ] 策略：`orig`（原版 xv6 行为，作为基线）✅、`rr` ✅、`prio` ✅、`mlfq` ✅
 - [x] 编译开关：`make qemu SCHED=orig|rr|prio|mlfq|percpu CPUS=n`
-- [ ] 用户态测试库 `schedlib` ✅ + L0 ✅ / L1 ✅ / L2 测试（RR ✅、Priority ✅）
+- [ ] 用户态测试库 `schedlib` ✅ + L0 ✅ / L1 ✅ / L2 测试（RR ✅、Priority ✅、MLFQ ✅）
 - [x] 评分脚本 `make grade`（基于 Python，仿 MIT gradelib）
-- [ ] 上游 `usertests` 在所有策略下保持通过（`orig` ✅、`rr` ✅、`prio` ✅）
+- [ ] 上游 `usertests` 在所有策略下保持通过（`orig` ✅、`rr` ✅、`prio` ✅、`mlfq` ✅）
 
 ### 应该完成
 
@@ -59,7 +59,7 @@
 | **M2 RR** ✅ | `sched_rr.c` + `rrtest` | RR 策略 | 单 CPU 下公平性与时间片长度测试通过；**根据实现体验修订接口（接口冻结点）** |
 | **M2.5 工具** ✅ | `schedreport` 分析库；`schedviz`（时间线、进程表、CPU 表）；测试失败时自动打印时间线；`tools/sched-compare`、`tools/sched-viz.py`；`SCHED` 别名 | 可视化与对比工具 | 不改内核和接口；orig、rr 下可用 |
 | **M3 Priority** ✅ | `sched_prio.c`：静态/动态、抢占/非抢占（编译选项）、aging；`prtest` | 优先级策略 | 抢占、饥饿/aging 测试通过 |
-| **M4 MLFQ** | `sched_mlfq.c`（先虚拟队列，再显式队列）；`mlfqtest` | MLFQ 策略 | 降级、I/O 保级、boost、防刷级测试通过；多 CPU 下 L1 通过 |
+| **M4 MLFQ** ✅ | `sched_mlfq.c`（显式队列：每层一个 FIFO；虚拟队列版本见可选扩展）；`mlfqtest` | MLFQ 策略 | 降级、I/O 保级、boost、防刷级测试通过；多 CPU 下 L1 通过 |
 | **M5 Per-CPU** | `sched_percpu.c`：每 CPU 队列 + 锁、work stealing、唤醒亲和性；`smptest` | 多核调度 | `CPUS=3` 下 L1 + L3 通过，压力测试无死锁、无丢进程 |
 | **M6 发布** | skeleton 分支、handout、评分脚本完善、对比报告 | lab 发布包 | 一位未参与框架开发的同学按 skeleton 独立实现某个策略并通过评测 |
 
