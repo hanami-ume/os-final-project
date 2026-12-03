@@ -42,6 +42,7 @@ make qemu SCHED=rr CPUS=1        # SCHED 选择 kernel/sched_<name>.c；参数�
 #   schedviz [cpu|io|mixed|forkburst|prio]   跑负载并打印调度时间线
 #   schedtest                    L1 不变量测试
 #   rrtest                       RR 策略测试（SCHED=rr CPUS=1）
+#   prtest                       优先级策略测试（SCHED=prio CPUS=1，可加 PREEMPT=0 / AGING_INTERVAL=0）
 ./grade-lab-sched                # 一键评分（make grade）
 ./grade-lab-sched --usertests    # 同时跑上游回归测试
 tools/sched-compare              # 各策略在同样负载下的对比表
@@ -56,7 +57,7 @@ tools/sched-viz.py -r "SCHED=rr CPUS=3" -c "schedviz -d mixed"   # HTML 甘特�
 - [x] M1 调度框架 + 观测接口 + L0/L1 测试 + 评分脚本
 - [x] M2 RR（全局 FIFO 队列 + 固定时间片）
 - [x] M2.5 可视化与对比工具（`schedviz`、`sched-compare`、`sched-viz.py`、测试失败时打印时间线）
-- [ ] M3 Priority
+- [x] M3 Priority（20 级队列 + 位图；抢占/非抢占；aging）
 - [ ] M4 MLFQ
 - [ ] M5 Per-CPU 队列
 - [ ] M6 skeleton 与发布

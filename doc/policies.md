@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `orig` | `kernel/sched_orig.c` | M1 | ✅ 基线 |
 | `rr` | `kernel/sched_rr.c` | M2 | ✅ |
-| `prio` | `kernel/sched_prio.c` | M3 | 待做 |
+| `prio` | `kernel/sched_prio.c` | M3 | ✅ |
 | `mlfq` | `kernel/sched_mlfq.c` | M4 | 待做 |
 | `percpu` | `kernel/sched_percpu.c` | M5 | 待做 |
 
@@ -64,3 +64,62 @@
 | 每个 tick 都让出但声称 timeslice=2 | `rr_slice`、`rr_sleep_reset` |
 
 其中第一个变体一开始**没有**被抓到：睡眠进程每次计算 3 个完整时间片，总是在时间片边界上睡下，剩余时间片恰好是满的。改为计算"一个时间片 + 1 tick"，让它在时间片中途睡下后才抓到。这说明测试也需要被测试。
+
+---
+
+## prio：优先级调度（M3）
+
+### 设计
+
+- **数值越小优先级越高**，范围 `[PRIO_MIN, PRIO_MAX]`（默认 0..19，默认值 10）。
+- **每个优先级一个 FIFO 队列（双向链表）+ 一个 32 位位图**标记非空队列，全部由一把 `rq_lock` 保护。`pick_next` 取最高非空队列的队头。xv6 内核没有 libgcc，rv64gc 也没有 ctz 指令，所以查位图用一个最多 32 次的循环。
+- **同优先级轮转**：入队时给满时间片（`TIMESLICE`）。时间片用完时，只有当有**同级或更高**优先级的进程在等，才让出 CPU；否则直接开始新的时间片（避免无意义的上下文切换）。
+- **抢占**（`PREEMPT=1`，默认）：
+  - 新就绪进程比某个正在运行的进程优先级高时，`should_preempt` 返回 1，框架让那个 CPU 在下一个 tick 重新调度（xv6 没有 IPI）。
+  - `tick` 里也检查位图：队列中有更高优先级的进程（例如被 aging 提上来的）就让出。
+- **非抢占**（`PREEMPT=0`）：不因优先级抢占，但时间片照常轮转（时间片结束时让给同级或更高优先级的进程）。严格的"运行到结束"会让一个死循环进程永远霸占 CPU（L1 的 `kill_running` 会挂住），不适合作为默认语义；这一点作为讨论写进报告。
+- **aging**（`AGING_INTERVAL=n`，默认 10）：
+  - `periodic` 每 n 个 tick 扫一遍队列，把已经等待至少 n 个 tick 的进程提升一级，并记录 EV_PRIO 事件。
+  - 进程被选中运行时恢复为基础优先级（`base_prio`），所以 aging 只帮助它得到 CPU，不会永久改变它的优先级。
+  - `AGING_INTERVAL=0` 即静态优先级。
+- **新进程从 `PRIO_DEFAULT` 开始**，不继承父进程的优先级。这样测试可以在 fork 之后立即设置子进程的优先级，不会出现子进程以父进程的高优先级先跑起来的竞争。
+- **`setpriority`** 同时设置当前优先级和基础优先级；如果进程在队列中，就把它移到新优先级的队尾。
+
+加锁：`p->lock → rq`。队列中进程的优先级只在持有 `rq` 时修改：aging 只持有 `rq`，`setprio` 同时持有两把锁。
+
+### 与课件要求的对应
+
+| 课件要求 | 实现 |
+|---|---|
+| `struct proc` 增加优先级字段 | `p->se.prio`（当前）、`p->se.base_prio`（基础） |
+| 静态 / 动态优先级 | `AGING_INTERVAL=0` / `>0` |
+| 抢占 / 非抢占 | `PREEMPT=1` / `0`（编译选项，通过 `getschedparams().preemptive` 导出） |
+| 防止饥饿（aging） | `prio_periodic`：等待满一个间隔提升一级；运行后恢复 |
+| 提供设置优先级的系统调用 | `setpriority(pid, prio)` / `getpriority(pid)`（框架提供系统调用，策略实现 `setprio` 回调） |
+| 选择优先级最高的进程 | 位图找最高非空队列，O(级数) |
+
+### 参数
+
+`PRIO_MIN`、`PRIO_MAX`（级数 ≤ 32）、`PRIO_DEFAULT`、`TIMESLICE`、`AGING_INTERVAL`、`PREEMPT`。例如 `make qemu SCHED=prio PREEMPT=0 AGING_INTERVAL=0`。
+
+### 测试有效性
+
+`prtest` 的判据见 [`testing.md`](testing.md)。8 个有 bug 的变体：
+
+| 变体 | 被哪些测试抓到 |
+|---|---|
+| 忽略优先级（所有进程进同一个队列） | `prio_order`、`prio_rr_equal`、`prio_preempt`、`prio_aging` |
+| 优先级方向反了（数值大的先运行） | `prio_order`、`prio_preempt`、`prio_aging` |
+| 声称抢占但唤醒时不抢占 | `prio_preempt`（"12 of 13 wakeups waited >= half a tick"） |
+| `PREEMPT=0` 时仍然抢占 | `prio_nonpreempt`（"preempted in the middle of its slice 18 times"） |
+| 声称有 aging 但不提升 | `prio_aging` |
+| 运行后不恢复基础优先级 | `prio_aging`（"had priority 0 while running, expected its base priority 3"） |
+| `setpriority` 不移动已在队列中的进程 | `prio_requeue` |
+| 时间片结束时即使只有低优先级在等也让出 | `prio_order`（"was preempted 5 times although only lower priorities were waiting"） |
+
+最后三个变体在第一版测试下**全部漏网**，于是补了三处判据：
+- `prio_aging` 让低优先级进程报告自己运行时的优先级；
+- 新增 `prio_requeue`，在子进程已经入队之后才改优先级；
+- `prio_order` 要求最高优先级进程不被 PREEMPT。
+
+另外，`TIMESLICE=4 AGING_INTERVAL=5` 下 `prio_rr_equal` 第一版失败：3 个同级进程各等 8 个 tick，超过了 aging 间隔，于是被提升并抢占正在运行的同级进程。这是 aging 的正确行为，测试的前提不成立，所以改成按参数选择进程数。
