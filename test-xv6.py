@@ -8,6 +8,7 @@
 # ./test-xv6.py crash  (runs the crash tests)
 # ./test-xv6.py log (runs the log crash test)
 
+import random
 import argparse, os, inspect, re, signal, subprocess, sys, time
 from subprocess import run
 
@@ -131,7 +132,10 @@ class QEMU(object):
 def crash_log():
     q = QEMU(True)
     q.cmd("logstress f0 f1 f2 f3 f4 f5\n")
-    time.sleep(2)
+    # Crash at a random moment while logstress runs. (Upstream sleeps a
+    # fixed 2 seconds; on fast machines logstress can finish by then, so
+    # no attempt ever needs recovery.)
+    time.sleep(random.uniform(0.3, 2.0))
     q.crash()
     q.stop()
 
