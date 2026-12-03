@@ -12,3 +12,5 @@ _*
 TAGS
 .sched-config
 grade-*.out
+sched-viz.html
+__pycache__/

@@ -116,7 +116,7 @@ int    spawn(int n, int (*fn)(int), int *pids); // 子进程 i 以 fn(i) 的返�
 int    reap(int n, int *pids, int *statuses);   // 按 spawn 顺序收集退出码
 struct sched_params *params(void);              // 缓存的调度参数
 void   trace_start(void);
-int    trace_stop(struct sched_event *buf, int max); // 有丢失时返回 -1
+int    trace_stop(struct sched_event *buf, int max); // 有丢失时返回 -1；之后 CHECK 失败会打印这段调度
 int    trace_check_runs(struct sched_event *ev, int n);
 int    jain_index(uint64 *x, int n);            // ×1000
 ```
@@ -130,6 +130,8 @@ test rr_fair: OK
 test rr_slice: FAIL: slice length 3 != timeslice 2 (pid 5)
 ```
 
+`trace_stop()` 成功后，如果测试随后 `CHECK` 失败，会在 FAIL 行之后打印这段 trace 的时间线和进程表（见 [`tools.md`](tools.md)），评分脚本把它保存在 `grade-<suite>.out` 中。
+
 另有 `user/schedinfo.c`：打印调度参数、每 CPU 统计和进程表（调试用，类似 `ps`）。内核的 Ctrl-P（`procdump`）也会打印每个进程的 prio/level/cpu/run/wait/nsched。
 
 ## 5. 评分脚本 `grade-lab-sched` ✅
@@ -140,7 +142,7 @@ CI（`.github/workflows/test.yml`）在上游的 usertests、crash 测试之后�
 
 ```bash
 ./grade-lab-sched                  # 所有已存在的策略（kernel/sched_<name>.c）
-./grade-lab-sched -p rr            # 只评某个策略
+./grade-lab-sched -p rr            # 只评某个策略（别名同 SCHED：PR、MC，不区分大小写）
 ./grade-lab-sched --usertests      # 同时跑上游 usertests -q（每个配置约 70 秒）
 ./grade-lab-sched --list           # 列出 suite 和测试
 ./grade-lab-sched -v               # 显示 QEMU 输出

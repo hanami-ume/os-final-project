@@ -17,6 +17,7 @@
 | [`sched-api.md`](sched-api.md) | 调度框架接口、加锁约定、观测接口（**框架的契约**） |
 | [`testing.md`](testing.md) | 测试设计哲学、测试分层、每个测试的通过判据、评分脚本 |
 | [`policies.md`](policies.md) | 各调度策略的设计、与课件要求的对应、测试有效性验证 |
+| [`tools.md`](tools.md) | 调度可视化与策略对比工具 |
 
 ## 2. 范围
 
@@ -40,7 +41,7 @@
 
 - [ ] 优先级反转演示 + 优先级继承（需要可睡眠锁的 owner 记录）
 - [ ] MLFQ 显式队列版本 vs 虚拟队列版本的对比
-- [ ] 不同策略在同一负载下的响应时间/周转时间对比报告
+- [ ] 不同策略在同一负载下的响应时间/周转时间对比报告（工具已有：`tools/sched-compare`）
 
 ### 明确不做
 
@@ -56,6 +57,7 @@
 | **M0 初始化** | 导入上游 xv6-riscv，规划文档 | 本仓库 `main` | 上游可编译、usertests 通过 ✅ |
 | **M1 框架** ✅ | `sched.h` 接口；`sched_core.c` 接管 `scheduler()`/`yield()`/`wakeup()`/`fork` 等入队点；记账；trace；观测系统调用；`orig` 策略；`schedlib`；L0/L1 测试；`grade-lab-sched` 骨架 | 可插拔调度框架 | `SCHED=orig` 下行为与上游一致，usertests 通过，L1 不变量测试通过 |
 | **M2 RR** ✅ | `sched_rr.c` + `rrtest` | RR 策略 | 单 CPU 下公平性与时间片长度测试通过；**根据实现体验修订接口（接口冻结点）** |
+| **M2.5 工具** ✅ | `schedreport` 分析库；`schedviz`（时间线、进程表、CPU 表）；测试失败时自动打印时间线；`tools/sched-compare`、`tools/sched-viz.py`；`SCHED` 别名 | 可视化与对比工具 | 不改内核和接口；orig、rr 下可用 |
 | **M3 Priority** | `sched_prio.c`：静态/动态、抢占/非抢占（编译选项）、aging；`prtest` | 优先级策略 | 抢占、饥饿/aging 测试通过 |
 | **M4 MLFQ** | `sched_mlfq.c`（先虚拟队列，再显式队列）；`mlfqtest` | MLFQ 策略 | 降级、I/O 保级、boost、防刷级测试通过；多 CPU 下 L1 通过 |
 | **M5 Per-CPU** | `sched_percpu.c`：每 CPU 队列 + 锁、work stealing、唤醒亲和性；`smptest` | 多核调度 | `CPUS=3` 下 L1 + L3 通过，压力测试无死锁、无丢进程 |
@@ -92,6 +94,9 @@ kernel/sched_prio.c
 kernel/sched_mlfq.c
 kernel/sched_percpu.c
 user/schedlib.[ch]        测试库
+user/schedreport.[ch]     trace 分析与报告（schedviz、测试失败输出）
+user/schedviz.c           调度可视化
+tools/                    宿主机工具（sched-compare、sched-viz.py、xv6run.py）
 user/schedtest.c          L1 不变量
 user/rrtest.c  user/prtest.c  user/mlfqtest.c  user/smptest.c
 grade-lab-sched           评分脚本
