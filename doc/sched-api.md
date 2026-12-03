@@ -157,7 +157,7 @@ make qemu SCHED=prio PREEMPT=0          # 非抢占优先级
 make qemu SCHED=mlfq TICK_INTERVAL=100000
 ```
 
-Makefile 将 `SCHED` 转换为 `-DSCHED_POLICY=sched_<name>` 并只链接对应的策略文件。各策略的可调参数集中定义在 `kernel/sched_param.h`，并通过 `getschedparams` 导出，**测试不得写死参数**。
+`SCHED` 不区分大小写，另有别名 `PR`=`prio`、`MC`=`percpu`；名字不存在时 make 报错并列出可用策略。Makefile 将 `SCHED` 转换为 `-DSCHED_POLICY=sched_<name>` 并只链接对应的策略文件。各策略的可调参数集中定义在 `kernel/sched_param.h`，并通过 `getschedparams` 导出，**测试不得写死参数**。
 
 ## 6. M1 中已决定的问题
 

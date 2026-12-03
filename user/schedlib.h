@@ -20,6 +20,9 @@
 
 // Name of the current test, used by CHECK/test_ok.
 extern char *sl_test;
+// If set, called by a failing CHECK after the failure message (e.g. to
+// print the scheduling timeline of a traced test).
+extern void (*sl_on_fail)(void);
 
 // Fail the current test: print "test <name>: FAIL: ..." and exit(1).
 #define CHECK(cond, ...)                                                       \
@@ -28,6 +31,8 @@ extern char *sl_test;
       printf("test %s: FAIL: ", sl_test);                                      \
       printf(__VA_ARGS__);                                                     \
       printf(" [%s:%d]\n", __FILE__, __LINE__);                                \
+      if (sl_on_fail)                                                          \
+        sl_on_fail();                                                          \
       exit(1);                                                                 \
     }                                                                          \
   } while (0)
@@ -66,8 +71,12 @@ struct sched_params *params(void);
 // Trace helpers.
 void trace_start(void);
 // Stop tracing and move up to max events into buf. Returns the number of
-// events, or -1 if events were dropped.
+// events, or -1 if events were dropped. If a CHECK fails afterwards, the
+// schedule in buf is printed (see trace_report_on_fail).
 int trace_stop(struct sched_event *buf, int max);
+// From now on, a failing CHECK also prints the timeline and process table
+// of these events (trace_stop() calls this automatically).
+void trace_report_on_fail(struct sched_event *ev, int n);
 // Check the trace invariants: a pid never runs on two cpus at once, a cpu
 // never runs two pids at once, and stop events match the run's cpu.
 // Returns 0 if they hold; otherwise prints the violation and returns -1.

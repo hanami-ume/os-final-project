@@ -36,6 +36,17 @@ OBJS += $(patsubst %.c,%.o,$(wildcard $K/sched_*.c))
 
 SCHED ?= orig
 
+# Policy names are case-insensitive and have short aliases:
+#   make qemu SCHED=RR | PR | MLFQ | MC
+override SCHED := $(shell echo '$(SCHED)' | tr A-Z a-z)
+SCHED_ALIAS_pr = prio
+SCHED_ALIAS_mc = percpu
+override SCHED := $(or $(SCHED_ALIAS_$(SCHED)),$(SCHED))
+SCHED_AVAILABLE := $(sort $(patsubst $K/sched_%.c,%,$(filter-out $K/sched_core.c,$(wildcard $K/sched_*.c))))
+ifeq ($(filter $(SCHED),$(SCHED_AVAILABLE)),)
+$(error unknown SCHED=$(SCHED); available: $(SCHED_AVAILABLE))
+endif
+
 # Optional scheduler parameters (see kernel/sched_param.h), e.g.
 #   make qemu SCHED=rr TIMESLICE=4 TICK_INTERVAL=100000
 SCHED_PARAMS = TICK_INTERVAL TIMESLICE PRIO_MIN PRIO_MAX PRIO_DEFAULT \
@@ -130,9 +141,10 @@ _%: %.o $(ULIB) $U/user.ld
 	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $*.sym
 
 # Scheduler test programs also link the scheduler test library.
-SCHEDLIB_PROGS = $U/_schedtest $U/_schedinfo $U/_rrtest
-$(SCHEDLIB_PROGS): $U/schedlib.o
-$(SCHEDLIB_PROGS): ULIB += $U/schedlib.o
+SCHEDLIB_PROGS = $U/_schedtest $U/_schedinfo $U/_rrtest $U/_schedviz
+SCHEDLIB_OBJS = $U/schedlib.o $U/schedreport.o
+$(SCHEDLIB_PROGS): $(SCHEDLIB_OBJS)
+$(SCHEDLIB_PROGS): ULIB += $(SCHEDLIB_OBJS)
 
 $U/usys.S : $U/usys.pl
 	perl $U/usys.pl > $U/usys.S
@@ -179,6 +191,7 @@ UPROGS=\
 	$U/_schedtest\
 	$U/_schedinfo\
 	$U/_rrtest\
+	$U/_schedviz\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

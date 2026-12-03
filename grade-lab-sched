@@ -85,6 +85,8 @@ def l2_suites(policy):
 
 # prtest, mlfqtest and smptest suites are added as they are written.
 POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
+# Same aliases as SCHED= in the Makefile.
+ALIASES = {"pr": "prio", "mc": "percpu"}
 
 
 def policy_exists(p):
@@ -234,7 +236,11 @@ def main():
     ap.add_argument("suite", nargs="?", help="regexp on suite names")
     args = ap.parse_args()
 
-    policies = args.policies.split(",") if args.policies else POLICIES
+    if args.policies:
+        policies = [p.strip().lower() for p in args.policies.split(",")]
+        policies = [ALIASES.get(p, p) for p in policies]
+    else:
+        policies = POLICIES
     suites = []
     for p in policies:
         if not policy_exists(p):
