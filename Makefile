@@ -130,7 +130,7 @@ _%: %.o $(ULIB) $U/user.ld
 	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $*.sym
 
 # Scheduler test programs also link the scheduler test library.
-SCHEDLIB_PROGS = $U/_schedtest $U/_schedinfo
+SCHEDLIB_PROGS = $U/_schedtest $U/_schedinfo $U/_rrtest
 $(SCHEDLIB_PROGS): $U/schedlib.o
 $(SCHEDLIB_PROGS): ULIB += $U/schedlib.o
 
@@ -178,6 +178,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_schedtest\
 	$U/_schedinfo\
+	$U/_rrtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

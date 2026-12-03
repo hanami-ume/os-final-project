@@ -56,14 +56,16 @@
 
 ### L2 策略性质（按策略区分，`CPUS=1`）
 
-**RR**（`user/rrtest.c`）
+**RR**（`user/rrtest.c`）✅ M2 已实现
 
 | 测试 | 判据 |
 |---|---|
-| `rr_fair` | N 个相同 CPU 密集进程跑固定时长，各自 `runticks` 的 Jain 公平指数 > 0.95，最大最小差 ≤ 2 个时间片 |
-| `rr_slice` | trace 中每段连续运行长度 == `timeslice`（最后一段和被 sleep 打断的除外） |
-| `rr_order` | trace 中 A 连续两次 RUN 之间，其他每个可运行进程各出现一次 |
-| `rr_sleep_reset` | 进程 sleep 唤醒后的第一段运行长度 == 完整时间片 |
+| `rr_slice` | trace 中每个以 PREEMPT 结束的运行区间长度 == `timeslice`（`CPUS=1` 时全局 tick 与本 CPU 时钟中断一一对应，所以可以要求严格相等）；其他区间 ≤ `timeslice` |
+| `rr_fair` | 4 个相同 CPU 密集进程跑到同一截止时间，各自 `runticks` 的 Jain 公平指数 ≥ 0.95，极差 ≤ 2 个时间片 |
+| `rr_order` | 所有子进程都运行过之后、第一个退出之前，RUN 序列以 4 为周期严格重复 |
+| `rr_sleep_reset` | 一个在时间片**中途**睡下的进程（每次计算 timeslice+1 个 tick），唤醒后第一个以 PREEMPT 结束的区间长度 == `timeslice` |
+
+RR 的 L2 suite 用默认时间片和 `TIMESLICE=4` 各跑一遍。测试有效性（变异测试）见 [`policies.md`](policies.md#rr时间片轮转m2)。
 
 **Priority**（`user/prtest.c`）
 

@@ -1,6 +1,6 @@
 # 调度框架接口（草案 v0）
 
-> 状态：**v1（M1 已实现）**。M2（RR）实现后根据体验修订并冻结。冻结后修改需框架负责人评审。
+> 状态：**v1，已冻结（M2）**。M1 实现，M2 用 RR（显式 FIFO 队列）和一个临时 FIFO 策略验证：两者都无需修改接口。此后修改接口需框架负责人评审。
 >
 > 代码：`kernel/sched.h`（策略接口）、`kernel/schedinfo.h`（用户态可见的观测结构）、`kernel/sched_core.c`（框架）、`kernel/sched_param.h`（可调参数）、`kernel/sched_orig.c`（基线策略，也是最小的策略示例）。
 
