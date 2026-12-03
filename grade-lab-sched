@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+#
+# Grade the scheduler lab: build xv6 with each scheduling policy, boot it
+# in QEMU, run the tests and score their "test <name>: OK" lines.
+#
+#   ./grade-lab-sched                 all policies that exist
+#   ./grade-lab-sched -p rr,mlfq      only these policies
+#   ./grade-lab-sched --usertests     also run upstream usertests -q (slow)
+#   ./grade-lab-sched -v              show QEMU output
+#   ./grade-lab-sched --list          list suites and tests
+#   ./grade-lab-sched cpu1            only suites whose name matches
+#
+# Modeled on MIT 6.1810's gradelib: every test is a line printed by a user
+# program inside xv6, and a test that does not print "OK" before its
+# timeout fails. Each test runs as its own shell command with its own
+# timeout; after a timeout (a hung test) xv6 is rebooted, so one hang does
+# not fail the remaining tests. QEMU output of suites with failures is
+# saved in grade-<suite>.out.
+
+import argparse, os, re, select, signal, subprocess, sys, time
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+class Test:
+    def __init__(self, name, cmd, points=1, timeout=60, ok=None, fail=None):
+        self.name = name
+        self.cmd = cmd
+        self.points = points
+        self.timeout = timeout
+        self.ok = ok or r"^test %s: OK" % re.escape(name)
+        self.fail = fail or r"^test %s: (FAIL.*)$" % re.escape(name)
+
+
+class Suite:
+    # One kernel configuration (SCHED, CPUS, extra make variables) and the
+    # tests to run on it. Skipped if user/<prog>.c does not exist.
+    def __init__(self, name, policy, cpus, prog, tests, make=None):
+        self.name = name
+        self.policy = policy
+        self.cpus = cpus
+        self.prog = prog
+        self.tests = tests
+        self.make = make or {}
+
+    def make_args(self):
+        return (["SCHED=" + self.policy, "CPUS=%d" % self.cpus] +
+                ["%s=%s" % kv for kv in self.make.items()])
+
+
+# Tests printed by user/schedtest.c (L1 invariants, every policy).
+L1 = ["params", "accounting", "cpustat", "progress", "no_lost_proc",
+      "kill_sleeping", "kill_running", "trace_events", "no_double_run"]
+
+
+def l1_suites(policy):
+    return [Suite("%s-l1-cpu%d" % (policy, cpus), policy, cpus, "schedtest",
+                  [Test(t, "schedtest " + t) for t in L1])
+            for cpus in (1, 3)]
+
+
+def usertests_suites(policy):
+    return [Suite("%s-usertests-cpu%d" % (policy, cpus), policy, cpus,
+                  "usertests",
+                  [Test("usertests", "usertests -q", points=5, timeout=600,
+                        ok=r"^ALL TESTS PASSED",
+                        fail=r"^(SOME TESTS FAILED|.*FAILED.*)$")])
+            for cpus in (1, 3)]
+
+
+# Policy-specific suites (rrtest, prtest, mlfqtest, smptest) are added
+# here as they are written.
+POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
+
+
+def policy_exists(p):
+    return os.path.exists(os.path.join(ROOT, "kernel", "sched_%s.c" % p))
+
+
+def prog_exists(prog):
+    return os.path.exists(os.path.join(ROOT, "user", "%s.c" % prog))
+
+
+class QEMU:
+    def __init__(self, suite, verbose, log):
+        self.verbose = verbose
+        self.log = log
+        self.out = b""
+        self.proc = subprocess.Popen(["make", "-s", "qemu"] + suite.make_args(),
+                                     cwd=ROOT, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+
+    def read_until(self, regexps, timeout, start):
+        """Read output until a line after `start` matches one of regexps.
+        Returns the index of the matching regexp, or -1 on timeout/exit."""
+        rxs = [re.compile(r, re.M) for r in regexps]
+        deadline = time.time() + timeout
+        while True:
+            text = self.text(start)
+            for i, rx in enumerate(rxs):
+                if rx.search(text):
+                    return i
+            left = deadline - time.time()
+            if left <= 0:
+                return -1
+            r, _, _ = select.select([self.proc.stdout], [], [], min(left, 0.2))
+            if not r:
+                continue
+            buf = os.read(self.proc.stdout.fileno(), 4096)
+            if not buf:
+                return -1  # qemu exited
+            self.out += buf
+            self.log.append(buf)
+            if self.verbose:
+                sys.stdout.write(buf.decode("utf-8", "replace"))
+                sys.stdout.flush()
+
+    def text(self, start=0):
+        return self.out[start:].decode("utf-8", "replace")
+
+    def boot(self):
+        return self.read_until([r"^\$ "], 60, 0) == 0
+
+    def send(self, s):
+        self.proc.stdin.write(s.encode())
+        self.proc.stdin.flush()
+
+    def stop(self):
+        # SIGTERM first so that make reaps qemu; then make sure.
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(self.proc.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                self.proc.wait(timeout=3)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.proc.wait()
+
+
+def build(suite):
+    r = subprocess.run(["make", "-s"] + suite.make_args() +
+                       ["kernel/kernel", "fs.img"], cwd=ROOT,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode != 0:
+        sys.stdout.write(r.stdout.decode("utf-8", "replace"))
+    return r.returncode == 0
+
+
+def run_suite(suite, verbose, report):
+    """Runs the tests of suite; calls report(test, ok, detail, secs)."""
+    if not build(suite):
+        for t in suite.tests:
+            report(t, False, "build failed", 0)
+        return False
+
+    log = []
+    q = None
+    all_ok = True
+    for t in suite.tests:
+        t0 = time.time()
+        if q is None:
+            q = QEMU(suite, verbose, log)
+            if not q.boot():
+                q.stop()
+                q = None
+                report(t, False, "xv6 did not boot", time.time() - t0)
+                all_ok = False
+                continue
+        start = len(q.out)
+        q.send(t.cmd + "\n")
+        r = q.read_until([t.ok, t.fail], t.timeout, start)
+        if r == 0:
+            # Wait for the prompt so the next command starts cleanly.
+            q.read_until([r"^\$ "], 10, start)
+            report(t, True, "", time.time() - t0)
+            continue
+        all_ok = False
+        if r == 1:
+            # Let the whole failure line (and the prompt) arrive first.
+            prompt = q.read_until([r"^\$ "], 10, start) == 0
+            m = re.search(t.fail, q.text(start), re.M)
+            report(t, False, m.group(m.lastindex or 0).strip(),
+                   time.time() - t0)
+            if prompt:
+                continue
+        else:
+            report(t, False, "timeout after %ds" % t.timeout, time.time() - t0)
+        # Hung or crashed: reboot for the next test.
+        q.stop()
+        q = None
+        log.append(b"\n[grade: rebooting]\n")
+    if q:
+        q.stop()
+
+    path = os.path.join(ROOT, "grade-%s.out" % suite.name)
+    if not all_ok:
+        with open(path, "wb") as f:
+            f.write(b"".join(log))
+    elif os.path.exists(path):
+        os.unlink(path)
+    return all_ok
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-p", "--policies", help="comma-separated policies")
+    ap.add_argument("--usertests", action="store_true",
+                    help="also run upstream usertests -q for each policy")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("suite", nargs="?", help="regexp on suite names")
+    args = ap.parse_args()
+
+    policies = args.policies.split(",") if args.policies else POLICIES
+    suites = []
+    for p in policies:
+        if not policy_exists(p):
+            if args.policies:
+                print("no such policy: %s (kernel/sched_%s.c)" % (p, p))
+                sys.exit(1)
+            continue
+        suites += l1_suites(p)
+        if args.usertests:
+            suites += usertests_suites(p)
+
+    suites = [s for s in suites if prog_exists(s.prog)]
+    if args.suite:
+        suites = [s for s in suites if re.search(args.suite, s.name)]
+
+    if args.list:
+        for s in suites:
+            print("%s: %s" % (s.name, " ".join(t.name for t in s.tests)))
+        return
+
+    score = [0, 0]
+
+    def report(t, ok, detail, secs):
+        score[1] += t.points
+        if ok:
+            score[0] += t.points
+            print("  %-16s OK    (%.1fs)" % (t.name, secs))
+        else:
+            print("  %-16s FAIL  (%.1fs) %s" % (t.name, secs, detail))
+        sys.stdout.flush()
+
+    for s in suites:
+        print("== %s (%s) ==" % (s.name, " ".join(s.make_args())))
+        sys.stdout.flush()
+        run_suite(s, args.verbose, report)
+
+    print("Score: %d/%d" % tuple(score))
+    sys.exit(0 if score[0] == score[1] else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -41,6 +41,37 @@ acquire(struct spinlock *lk)
   lk->cpu = mycpu();
 }
 
+// Like acquire(), but return the number of times it spun
+// (a measure of contention).
+uint64
+acquire_count(struct spinlock *lk)
+{
+  uint64 spins = 0;
+
+  push_off();
+  if (holding(lk))
+    panic("acquire_count");
+  while (__atomic_exchange_n(&lk->locked, 1, __ATOMIC_ACQUIRE) != 0)
+    spins++;
+  lk->cpu = mycpu();
+  return spins;
+}
+
+// Try once to acquire the lock. Return 1 if acquired, 0 if not.
+int
+tryacquire(struct spinlock *lk)
+{
+  push_off();
+  if (holding(lk))
+    panic("tryacquire");
+  if (__atomic_exchange_n(&lk->locked, 1, __ATOMIC_ACQUIRE) != 0) {
+    pop_off();
+    return 0;
+  }
+  lk->cpu = mycpu();
+  return 1;
+}
+
 // Release the lock.
 void
 release(struct spinlock *lk)

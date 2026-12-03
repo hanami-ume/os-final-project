@@ -30,6 +30,23 @@ OBJS = \
   $K/plic.o \
   $K/virtio_disk.o
 
+# Scheduler framework and policies. Every kernel/sched_*.c is compiled;
+# SCHED selects which policy is used (struct sched_policy sched_$(SCHED)).
+OBJS += $(patsubst %.c,%.o,$(wildcard $K/sched_*.c))
+
+SCHED ?= orig
+
+# Optional scheduler parameters (see kernel/sched_param.h), e.g.
+#   make qemu SCHED=rr TIMESLICE=4 TICK_INTERVAL=100000
+SCHED_PARAMS = TICK_INTERVAL TIMESLICE PRIO_MIN PRIO_MAX PRIO_DEFAULT \
+               AGING_INTERVAL PREEMPT MLFQ_LEVELS MLFQ_BOOST
+SCHED_DEFS = -DSCHED_POLICY=sched_$(SCHED) \
+             $(foreach v,$(SCHED_PARAMS),$(if $($(v)),-D$(v)=$($(v))))
+
+# Rebuild the kernel when the scheduler configuration changes.
+SCHED_CONFIG := $(SCHED_DEFS)
+SCHED_STAMP := $(shell echo '$(SCHED_CONFIG)' | cmp -s - .sched-config || echo '$(SCHED_CONFIG)' > .sched-config)
+
 # riscv64-unknown-elf- or riscv64-linux-gnu-
 # perhaps in /opt/riscv/bin
 #TOOLPREFIX = 
@@ -91,6 +108,9 @@ endif
 
 LDFLAGS = -z max-page-size=4096
 
+$(OBJS): .sched-config
+$K/%.o: CFLAGS += $(SCHED_DEFS)
+
 $K/kernel: $(OBJS) $K/kernel.ld
 	$(LD) $(LDFLAGS) -T $K/kernel.ld -o $K/kernel $(OBJS) 
 	$(OBJDUMP) -S $K/kernel > $K/kernel.asm
@@ -108,6 +128,11 @@ _%: %.o $(ULIB) $U/user.ld
 	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $< $(ULIB)
 	$(OBJDUMP) -S $@ > $*.asm
 	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $*.sym
+
+# Scheduler test programs also link the scheduler test library.
+SCHEDLIB_PROGS = $U/_schedtest $U/_schedinfo
+$(SCHEDLIB_PROGS): $U/schedlib.o
+$(SCHEDLIB_PROGS): ULIB += $U/schedlib.o
 
 $U/usys.S : $U/usys.pl
 	perl $U/usys.pl > $U/usys.S
@@ -151,6 +176,8 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_schedtest\
+	$U/_schedinfo\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
@@ -161,7 +188,7 @@ clean:
 	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
 	*/*.o */*.d */*.asm */*.sym \
 	$K/kernel fs.img \
-	mkfs/mkfs .gdbinit \
+	mkfs/mkfs .gdbinit .sched-config \
         $U/usys.S \
 	$(UPROGS)
 
@@ -199,6 +226,13 @@ check-qemu-version:
 		echo "ERROR: Need qemu version >= $(MIN_QEMU_VERSION)"; \
 		exit 1; \
 	fi
+
+# Grade the scheduler lab (see grade-lab-sched -h), e.g.
+#   make grade
+#   make grade GRADEFLAGS="-p rr --usertests"
+.PHONY: grade
+grade:
+	./grade-lab-sched $(GRADEFLAGS)
 
 .PHONY: fmt
 fmt:

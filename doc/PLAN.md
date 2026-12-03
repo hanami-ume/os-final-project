@@ -21,13 +21,13 @@
 
 ### 必须完成（MVP）
 
-- [ ] 调度框架 `sched_core.c` + 策略接口 `struct sched_policy`
-- [ ] 观测接口：`getpinfo` / `getschedstat` / `schedtrace` / `getschedparams` / `setpriority` / `getpriority`
-- [ ] 策略：`orig`（原版 xv6 行为，作为基线）、`rr`、`prio`、`mlfq`
-- [ ] 编译开关：`make qemu SCHED=orig|rr|prio|mlfq|percpu CPUS=n`
-- [ ] 用户态测试库 `schedlib` + L0/L1/L2 测试
-- [ ] 评分脚本 `make grade`（基于 Python，仿 MIT gradelib）
-- [ ] 上游 `usertests` 在所有策略下保持通过
+- [x] 调度框架 `sched_core.c` + 策略接口 `struct sched_policy`
+- [x] 观测接口：`getpinfo` / `getschedstat` / `schedtrace` / `getschedparams` / `setpriority` / `getpriority`
+- [ ] 策略：`orig`（原版 xv6 行为，作为基线）✅、`rr`、`prio`、`mlfq`
+- [x] 编译开关：`make qemu SCHED=orig|rr|prio|mlfq|percpu CPUS=n`
+- [ ] 用户态测试库 `schedlib` ✅ + L0 ✅ / L1 ✅ / L2 测试
+- [x] 评分脚本 `make grade`（基于 Python，仿 MIT gradelib）
+- [ ] 上游 `usertests` 在所有策略下保持通过（`orig` ✅）
 
 ### 应该完成
 
@@ -53,7 +53,7 @@
 | 里程碑 | 内容 | 产出 | 完成标准 |
 |---|---|---|---|
 | **M0 初始化** | 导入上游 xv6-riscv，规划文档 | 本仓库 `main` | 上游可编译、usertests 通过 ✅ |
-| **M1 框架** | `sched.h` 接口；`sched_core.c` 接管 `scheduler()`/`yield()`/`wakeup()`/`fork` 等入队点；记账；trace；观测系统调用；`orig` 策略；`schedlib`；L0/L1 测试；`grade-lab-sched` 骨架 | 可插拔调度框架 | `SCHED=orig` 下行为与上游一致，usertests 通过，L1 不变量测试通过 |
+| **M1 框架** ✅ | `sched.h` 接口；`sched_core.c` 接管 `scheduler()`/`yield()`/`wakeup()`/`fork` 等入队点；记账；trace；观测系统调用；`orig` 策略；`schedlib`；L0/L1 测试；`grade-lab-sched` 骨架 | 可插拔调度框架 | `SCHED=orig` 下行为与上游一致，usertests 通过，L1 不变量测试通过 |
 | **M2 RR** | `sched_rr.c` + `rrtest` | RR 策略 | 单 CPU 下公平性与时间片长度测试通过；**根据实现体验修订接口（接口冻结点）** |
 | **M3 Priority** | `sched_prio.c`：静态/动态、抢占/非抢占（编译选项）、aging；`prtest` | 优先级策略 | 抢占、饥饿/aging 测试通过 |
 | **M4 MLFQ** | `sched_mlfq.c`（先虚拟队列，再显式队列）；`mlfqtest` | MLFQ 策略 | 降级、I/O 保级、boost、防刷级测试通过；多 CPU 下 L1 通过 |
