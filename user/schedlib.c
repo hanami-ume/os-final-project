@@ -208,6 +208,11 @@ trace_check_runs(struct sched_event *ev, int n)
     int pid = e->pid;
     if (pid <= 0 || pid >= MAXPID || e->cpu >= 64)
       continue;
+    // Only run/stop events matter here; other events (DEMOTE, PRIO, ...)
+    // can come before the first stop of a process that was running when
+    // tracing started.
+    if (e->type != EV_RUN && !EV_IS_STOP(e->type))
+      continue;
     int first = !seen[pid];
     seen[pid] = 1;
 
