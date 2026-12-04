@@ -485,7 +485,11 @@ test_smp_steal_prio(void)
   int n = 4 * ncpu(), pids[MAXW], checked = 0, mixed = 0, bad = 0;
   char c;
 
-  for (int round = 0; round < 3; round++) {
+  // The scenario depends on timing (a boost in the middle of a round puts
+  // everybody back at level 0, a thief can take the only queued process
+  // before the next one is woken): repeat until it happened a few times.
+  int round;
+  for (round = 0; round < 8 && (round < 3 || mixed < 3); round++) {
     CHECK(pipe(sp_gate) == 0 && pipe(sp_ready) == 0, "pipe");
     trace_start();
     CHECK(spawn(n, sp_child, pids) == n, "spawn");
@@ -514,9 +518,9 @@ test_smp_steal_prio(void)
     checked += ck;
     mixed += mx;
   }
-  printf("smp_steal_prio: %d steals checked, %d with other levels waiting on "
-         "the victim, %d took a lower level\n",
-         checked, mixed, bad);
+  printf("smp_steal_prio: %d rounds, %d steals checked, %d with other levels "
+         "waiting on the victim, %d took a lower level\n",
+         round, checked, mixed, bad);
   CHECK(mixed >= 1,
         "no steal found processes of other levels waiting on the victim: "
         "the scenario did not happen");
