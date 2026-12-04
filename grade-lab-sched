@@ -71,6 +71,13 @@ def usertests_suites(policy):
 # L2: policy-specific tests. Each policy is also graded with a
 # non-default parameter, so that hard-coded values are caught.
 RR = ["rr_slice", "rr_fair", "rr_order", "rr_sleep_reset"]
+PR_COMMON = ["prio_order", "prio_requeue", "prio_rr_equal", "prio_syscall"]
+
+
+def pr_suite(name, tests, make, points=1):
+    return Suite(name, "prio", 1, "prtest",
+                 [Test(t, "prtest " + t, points=points, timeout=90)
+                  for t in tests], make=make)
 
 
 def l2_suites(policy):
@@ -80,10 +87,23 @@ def l2_suites(policy):
                 Suite("rr-l2-cpu1-ts4", "rr", 1, "rrtest",
                       [Test(t, "rrtest " + t, timeout=90) for t in RR],
                       make={"TIMESLICE": "4"})]
+    if policy == "prio":
+        # Default: preemptive, dynamic (aging); then each variant.
+        return [pr_suite("prio-l2-cpu1",
+                         PR_COMMON + ["prio_preempt", "prio_aging"], {}, 2),
+                pr_suite("prio-l2-cpu1-nopreempt",
+                         PR_COMMON + ["prio_nonpreempt", "prio_aging"],
+                         {"PREEMPT": "0"}),
+                pr_suite("prio-l2-cpu1-static",
+                         PR_COMMON + ["prio_preempt", "prio_starve"],
+                         {"AGING_INTERVAL": "0"}),
+                pr_suite("prio-l2-cpu1-ts4-age5",
+                         PR_COMMON + ["prio_preempt", "prio_aging"],
+                         {"TIMESLICE": "4", "AGING_INTERVAL": "5"})]
     return []
 
 
-# prtest, mlfqtest and smptest suites are added as they are written.
+# mlfqtest and smptest suites are added as they are written.
 POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
 # Same aliases as SCHED= in the Makefile.
 ALIASES = {"pr": "prio", "mc": "percpu"}

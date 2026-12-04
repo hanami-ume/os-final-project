@@ -67,27 +67,36 @@
 
 RR 的 L2 suite 用默认时间片和 `TIMESLICE=4` 各跑一遍。测试有效性（变异测试）见 [`policies.md`](policies.md#rr时间片轮转m2)。
 
-**Priority**（`user/prtest.c`）
+**Priority**（`user/prtest.c`）✅ M3 已实现
 
-| 测试 | 判据 |
-|---|---|
-| `prio_order` | 不同静态优先级的 CPU 密集进程，完成顺序与优先级一致 |
-| `prio_preempt` | 低优先级进程运行中 fork/唤醒高优先级进程，高优先级进程在 ≤ 1 tick 内开始运行（抢占模式） |
-| `prio_nonpreempt` | 非抢占模式下，低优先级进程不会因高优先级进程就绪而被打断 |
-| `prio_starve` | aging 关闭：低优先级进程在高优先级进程持续运行期间 `runticks == 0` |
-| `prio_aging` | aging 开启：低优先级进程 `runticks > 0`，且 trace 中出现 EV_PRIO 提升事件 |
-| `prio_syscall` | `setpriority` / `getpriority` 读写一致；非法参数返回 -1 |
+公共做法：测试进程先把自己设为最高优先级（不会被子进程耽误），fork 子进程；子进程关掉 gate 管道的写端后通过 ready 管道报到，再阻塞在 gate 上；测试进程收齐报到后设置各子进程的优先级，开始 trace，关闭 gate，所有子进程同时就绪。期望值都按 `getschedparams` 计算（优先级范围、时间片、aging 间隔、是否抢占）。
 
-**MLFQ**（`user/mlfqtest.c`）
+| 测试 | 判据 | 适用 |
+|---|---|---|
+| `prio_order` | 3 个子进程按低→中→高的顺序 fork，高优先级先运行完，下一个进程的第一次 RUN 在上一个 EXIT 之后；最高优先级进程从未被 PREEMPT（只有更低优先级在等时，时间片到期不应切换）。工作量按 aging 间隔缩小，保证等待者不会被 aging 追上 | 所有 |
+| `prio_requeue` | 两个子进程已经在队列里（默认优先级）之后才改优先级：先 fork 的被调低、后 fork 的被调高，后者必须先运行完 | 所有 |
+| `prio_rr_equal` | 同优先级进程轮转：每个以 PREEMPT 结束的区间 == `timeslice`，RUN 序列以 n 为周期重复。n 取 3，若 (n−1)×timeslice ≥ aging 间隔则取 2（否则等待者会被 aging 提升） | 所有 |
+| `prio_preempt` | 低优先级进程计算，高优先级进程反复 `pause`（每个 tick 都会被唤醒）：每次唤醒到运行 < 0.5 tick；`timeslice ≥ 2` 时低优先级进程至少有一次在时间片中途被抢占 | `preemptive=1` |
+| `prio_nonpreempt` | 同上的负载：低优先级进程每个以 PREEMPT 结束的区间都是 `timeslice` 的整数倍；`timeslice ≥ 2` 时高优先级进程至少有一次等到了时间片结束 | `preemptive=0` |
+| `prio_starve` | 最低优先级进程在最高优先级进程计算期间一次都不运行 | `aging_interval=0` |
+| `prio_aging` | 低 d 级（d=3）的进程在 (d+1)×aging + timeslice + 2 个 tick 内得到运行，此前有 ≥ d 个 EV_PRIO 事件；它运行时 `getpriority` 返回的是基础优先级（aging 在运行后撤销） | `aging_interval>0` |
+| `prio_syscall` | 读写自己和其他进程的优先级；越界值、不存在的 pid 返回 -1；失败的调用不改变优先级；`getpinfo` 的 `prio`/`base_prio` 与之一致 | 所有 |
 
-| 测试 | 判据 |
-|---|---|
-| `mlfq_new_top` | 新进程 `level == 0` |
-| `mlfq_demote` | CPU 密集进程在 Σ `level_slice` 个 tick 内降到最底层 |
-| `mlfq_io_stay` | I/O 密集进程（循环 sleep(1) + 少量计算）`level ≤ 1` |
-| `mlfq_boost` | 经过 `boost_interval` 后，所有进程回到 `level 0`（trace 中有 EV_BOOST） |
-| `mlfq_gaming` | 每次在时间片即将用完时 sleep 的进程最终仍被降级（累计计时） |
-| `mlfq_response` | 交互进程的平均响应时间明显小于 RR 下的值（对比测试，可选） |
+`prtest` 不带参数时只运行适用于当前参数的测试。评分时跑 4 个配置：默认（抢占 + aging）、`PREEMPT=0`、`AGING_INTERVAL=0`、`TIMESLICE=4 AGING_INTERVAL=5`。变异测试见 [`policies.md`](policies.md#prio优先级调度m3)。
+
+**MLFQ**（`user/mlfqtest.c`）M4
+
+期望值按 `nlevels`、`level_slice[]`、`boost_interval` 计算。boost 的时刻测试无法控制：会被 boost 干扰的测试从 trace 中识别 EV_BOOST，只评判两次 boost 之间的部分（或重试）。
+
+| 测试 | 判据 | 适用 |
+|---|---|---|
+| `mlfq_new_top` | 两个 CPU 密集进程沉到最底层后 fork 新进程：它从 level 0 开始（报告的 level 减去 trace 中它自己的 DEMOTE 次数 == 0），且从 NEW 到 RUN < 0.5 tick。期间有 boost 则重试 | 所有 |
+| `mlfq_demote` | 单个 CPU 密集进程的 DEMOTE 事件依次为 1, 2, …, 最底层（boost 后重新从 1 开始），相邻两次相隔恰好 `level_slice[k]` 个 tick | 所有 |
+| `mlfq_io_stay` | 3 个 CPU 密集进程 + 1 个 I/O 密集进程（`io_loop`）：I/O 进程每次唤醒到运行 < 0.5 tick（boost 之后的一段宽限期不评判），且从未沉到最底层 | 所有 |
+| `mlfq_boost` | 相邻 EV_BOOST 相隔恰好 `boost_interval`；沉到底层的进程在 boost 之后的下一次 DEMOTE 是到 level 1（说明它回到了 level 0） | `boost_interval>0` |
+| `mlfq_gaming` | 每次在本层配额用完前 1 tick 就 `pause(1)` 的进程，仍然沉到最底层（配额跨睡眠累计） | `nlevels≥3` |
+
+评分时跑默认配置（4 层，配额 1/2/4/8，boost 50）和 `MLFQ_LEVELS=3 MLFQ_SLICE0=2 MLFQ_BOOST=30`。变异测试见 [`policies.md`](policies.md#mlfq多级反馈队列m4)。
 
 ### L3 多核与性能（`CPUS=3`）
 
