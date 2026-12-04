@@ -451,8 +451,8 @@ test_smp_steal(void)
 
 //
 // smp_steal_prio: a thief takes a high-level process. "lo" processes sink
-// to the bottom level and then block; "hi" processes block at once (level
-// 0). The ones that last ran on one cpu are killed, and the others are
+// to the bottom level and then block; "hi" processes (two thirds, so that
+// some are still queued after the first steals) block at once (level 0). The ones that last ran on one cpu are killed, and the others are
 // released together: they go back to their cpus (wakeup affinity), so
 // every other cpu's queue holds both kinds while the emptied cpu steals.
 //
@@ -463,7 +463,7 @@ static int
 sp_child(int i)
 {
   struct sched_params *sp = params();
-  int lo = i % 2, chain = 0;
+  int lo = i % 3 == 2, chain = 0;
   char c;
 
   for (int k = 0; k + 1 < sp->nlevels; k++)
@@ -482,7 +482,9 @@ static void
 test_smp_steal_prio(void)
 {
   need_smp();
-  int n = 4 * ncpu(), pids[MAXW], checked = 0, mixed = 0, bad = 0;
+  int n = 6 * ncpu(), pids[MAXW], checked = 0, mixed = 0, bad = 0;
+  if (n > MAXW)
+    n = MAXW;
   char c;
 
   // The scenario depends on timing (a boost in the middle of a round puts
