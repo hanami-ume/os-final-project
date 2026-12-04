@@ -7,7 +7,7 @@
 | `orig` | `kernel/sched_orig.c` | M1 | ✅ 基线 |
 | `rr` | `kernel/sched_rr.c` | M2 | ✅ |
 | `prio` | `kernel/sched_prio.c` | M3 | ✅ |
-| `mlfq` | `kernel/sched_mlfq.c` | M4 | 待做 |
+| `mlfq` | `kernel/sched_mlfq.c` | M4 | ✅ |
 | `percpu` | `kernel/sched_percpu.c` | M5 | 待做 |
 
 ---
@@ -123,3 +123,75 @@
 - `prio_order` 要求最高优先级进程不被 PREEMPT。
 
 另外，`TIMESLICE=4 AGING_INTERVAL=5` 下 `prio_rr_equal` 第一版失败：3 个同级进程各等 8 个 tick，超过了 aging 间隔，于是被提升并抢占正在运行的同级进程。这是 aging 的正确行为，测试的前提不成立，所以改成按参数选择进程数。
+
+---
+
+## mlfq：多级反馈队列（M4）
+
+### 设计
+
+`MLFQ_LEVELS` 层（默认 4），level 0 最高。每层一个 FIFO 队列，全部由一把锁保护。规则与 OSTEP 第 8 章一致：
+
+1. **高层先运行**。一个进程就绪时，如果它所在的层比某个正在运行的进程高，就在那个 CPU 的下一个 tick 抢占（`should_preempt`）。`tick` 中也检查是否有更高层的进程在排队（boost 之后会出现）。
+2. **同层轮转**。
+3. **新进程从 level 0 开始**。
+4. **配额**：
+   - 第 k 层的配额是 `level_slice[k] = MLFQ_SLICE0 << k` 个 tick（默认 1/2/4/8）。
+   - 进程在一层累计用完配额就降一层并记录 EV_DEMOTE，不管中间让出过几次 CPU。配额保存在 `p->se.slice_left`，入队时（包括睡眠后唤醒）**不**重置，只在换层时重新填满。所以"在时间片用完前主动 sleep"的进程无法赖在高层（防刷级）。
+   - 最底层用完配额后重新填满，排到队尾。
+5. **boost**：每 `MLFQ_BOOST` 个 tick（默认 50），所有进程回到 level 0，配额填满，并记录 EV_BOOST。这样 CPU 密集进程不会饿死，变成交互式的进程也能重新得到高优先级。
+
+boost 的实现：
+- `periodic` 持有队列锁，直接移动排队中的进程，并把全局 `boost_gen` 加 1。
+- 正在运行或睡眠的进程不在队列里，框架不允许在持有队列锁时去拿 `p->lock`。这些进程在下一次 `tick` 或 `enqueue` 时（都持有 `p->lock`）发现自己记录的 `gen` 落后，再回到 level 0。
+
+计时以 tick 为单位（框架的 tick 记账）。总是在 tick 到来之前就睡下的进程永远不会被记账；防住这一点需要更细粒度的计时（例如在 RUN 与停止时读 `time` CSR），作为局限写进报告。
+
+加锁：`p->lock → rq`。排队进程的层级和配额只在持有 `rq` 时修改。
+
+### 与课件要求的对应
+
+| 课件要求 | 实现 |
+|---|---|
+| 多个优先级队列，时间片随层级递增 | `MLFQ_LEVELS` 层，`level_slice[k] = MLFQ_SLICE0 << k` |
+| 新进程进入最高优先级队列 | `mlfq_proc_init`：level 0 |
+| 用完时间片降级 | `mlfq_tick`：配额用完 → `level++`，EV_DEMOTE |
+| I/O 密集进程保持高优先级 | 睡眠不消耗配额。I/O 进程很少被 tick 记账，所以停留在高层（`mlfq_io_stay` 验证） |
+| 防止饥饿 | 周期性 boost |
+| 防止进程通过主动让出 CPU 刷优先级 | 配额跨睡眠累计（`mlfq_gaming` 验证） |
+| 高优先级就绪时抢占 | `should_preempt` + `tick` 中检查 |
+
+### 参数
+
+`MLFQ_LEVELS`（≤ 8）、`MLFQ_SLICE0`、`MLFQ_BOOST`（0 = 不 boost）。例如 `make qemu SCHED=mlfq MLFQ_LEVELS=3 MLFQ_SLICE0=2 MLFQ_BOOST=40`。
+
+### 开发中发现的问题
+
+1. **boost 死循环（真实 bug）**：
+   - 第一版 boost 把每一层（包括 level 0）的进程都摘下来再追加到 level 0 队尾。遍历 level 0 时，有两个及以上的进程就会无限循环：A 摘下追加到 B 之后，B 的 `next` 又指向 A。
+   - 这发生在 clockintr 中，持有队列锁、关中断，整个内核挂死，Ctrl-P 都没有反应。
+   - 真实策略只有在 boost 那一刻 level 0 有 ≥2 个排队进程时才会触发，第一版 6 个测试都没覆盖到。是"从不降级"的变异体让所有进程都待在 level 0，才让它每次都发生。当时用 QEMU monitor（Ctrl-A c，`info registers`）取 PC，再用 `addr2line` 定位到 `mlfq_periodic`。
+   - 修复：level 0 的进程原地更新。回归测试：`mlfq_boost` 中加 3 个每个 tick 都醒来的 I/O 进程。旧代码作为变异体 `mboostloop` 保留，在这个测试上挂住（评分时按超时判 FAIL）。
+2. **测试库的误报**：
+   - `trace_check_runs` 原来把一个进程的任意事件都算作"见过"。
+   - 如果 trace 开始时某进程正在运行，它在第一次停止之前先出现了 EV_DEMOTE（或 prio 下的 EV_PRIO），之后的停止事件就被误判为"没有运行就停止"。
+   - 修复：只看 RUN 和停止事件。
+
+### 测试有效性
+
+`mlfqtest` 的判据见 [`testing.md`](testing.md)。10 个有 bug 的变体全部被抓到：
+
+| 变体 | 被哪些测试抓到 |
+|---|---|
+| 唤醒时重新填满配额（可刷级） | `mlfq_gaming`（"only sank to level 1 (bottom 3)"） |
+| 新进程放在最底层 | `mlfq_new_top`、`mlfq_demote`、`mlfq_bottom_rr` |
+| 从不降级 | 全部 6 个 |
+| 声称有 boost 但不做 | `mlfq_boost`（"only 0 boosts in 107 ticks"） |
+| boost 只移动排队中的进程（运行/睡眠的不回 level 0） | `mlfq_boost` |
+| 不按层级抢占 | `mlfq_io_stay`（"72 of 73 wakeups waited ... max 7.0 ticks"） |
+| 最底层不轮转 | `mlfq_bottom_rr` |
+| 所有层配额相同（但声称 1/2/4/8） | `mlfq_demote`、`mlfq_bottom_rr` |
+| 一次降两层 | `mlfq_demote`、`mlfq_boost` |
+| 旧的 boost 实现（死循环） | `mlfq_boost`（超时） |
+
+"最底层不轮转"一开始漏网，于是新增了 `mlfq_bottom_rr`。
