@@ -2,8 +2,10 @@
 #include "kernel/stat.h"
 #include "user/user.h"
 #include "user/schedlib.h"
+#include "user/schedreport.h"
 
 char *sl_test = "?";
+void (*sl_on_fail)(void);
 
 int
 run_test(char *name, void (*fn)(void))
@@ -159,7 +161,32 @@ trace_stop(struct sched_event *buf, int max)
   n = schedtrace(buf, max);
   if (schedtrace_ctl(TRACE_DROPPED) != 0)
     return -1;
+  trace_report_on_fail(buf, n);
   return n;
+}
+
+static struct sched_event *fail_ev;
+static int fail_n;
+
+static void
+print_fail_report(void)
+{
+  static struct sr_report r;
+  struct sched_params *sp = params();
+
+  printf("--- schedule of the failed test ---\n");
+  sr_analyze(&r, fail_ev, fail_n, sp->ncpu, sp->tick_interval);
+  sr_print_timeline(&r, 60);
+  sr_print_procs(&r, 0);
+  printf("--- end of schedule ---\n");
+}
+
+void
+trace_report_on_fail(struct sched_event *ev, int n)
+{
+  fail_ev = ev;
+  fail_n = n;
+  sl_on_fail = print_fail_report;
 }
 
 #define MAXPID 4096

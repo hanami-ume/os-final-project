@@ -9,8 +9,8 @@ jobs:
       - run: make fmt && git diff --exit-code
       - run: make kernel/kernel fs.img
       - run: ./test-xv6.py usertests
-      # The log-recovery test crashes QEMU at a fixed time and is flaky on
-      # fast runners (logstress may already be done); retry it once.
+      # The log-recovery test crashes QEMU while logstress runs (at a random
+      # moment, see test-xv6.py); retry it once in case no attempt hit.
       - run: ./test-xv6.py crash || ./test-xv6.py crash
       - run: ./grade-lab-sched
 

@@ -1,6 +1,6 @@
 # 调度框架接口（草案 v0）
 
-> 状态：**v1（M1 已实现）**。M2（RR）实现后根据体验修订并冻结。冻结后修改需框架负责人评审。
+> 状态：**v1，已冻结（M2）**。M1 实现，M2 用 RR（显式 FIFO 队列）和一个临时 FIFO 策略验证：两者都无需修改接口。此后修改接口需框架负责人评审。
 >
 > 代码：`kernel/sched.h`（策略接口）、`kernel/schedinfo.h`（用户态可见的观测结构）、`kernel/sched_core.c`（框架）、`kernel/sched_param.h`（可调参数）、`kernel/sched_orig.c`（基线策略，也是最小的策略示例）。
 
@@ -157,7 +157,7 @@ make qemu SCHED=prio PREEMPT=0          # 非抢占优先级
 make qemu SCHED=mlfq TICK_INTERVAL=100000
 ```
 
-Makefile 将 `SCHED` 转换为 `-DSCHED_POLICY=sched_<name>` 并只链接对应的策略文件。各策略的可调参数集中定义在 `kernel/sched_param.h`，并通过 `getschedparams` 导出，**测试不得写死参数**。
+`SCHED` 不区分大小写，另有别名 `PR`=`prio`、`MC`=`percpu`；名字不存在时 make 报错并列出可用策略。Makefile 将 `SCHED` 转换为 `-DSCHED_POLICY=sched_<name>` 并只链接对应的策略文件。各策略的可调参数集中定义在 `kernel/sched_param.h`，并通过 `getschedparams` 导出，**测试不得写死参数**。
 
 ## 6. M1 中已决定的问题
 

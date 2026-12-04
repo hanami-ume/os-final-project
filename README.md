@@ -13,6 +13,8 @@
 | [doc/lab8-requirements.md](doc/lab8-requirements.md) | Lab 8 课件要求梳理 |
 | [doc/sched-api.md](doc/sched-api.md) | 调度框架接口与加锁约定（草案） |
 | [doc/testing.md](doc/testing.md) | 测试设计与评分方案 |
+| [doc/policies.md](doc/policies.md) | 各调度策略的设计说明 |
+| [doc/tools.md](doc/tools.md) | 调度可视化与策略对比工具 |
 
 ## 环境
 
@@ -33,12 +35,17 @@ make qemu CPUS=1     # 单核
 选择调度策略、运行测试：
 
 ```bash
-make qemu SCHED=orig CPUS=1      # SCHED 选择 kernel/sched_<name>.c；参数见 kernel/sched_param.h
+make qemu SCHED=rr CPUS=1        # SCHED 选择 kernel/sched_<name>.c；参数见 kernel/sched_param.h
+                                 # 不区分大小写，别名：PR=prio，MC=percpu
 # 在 xv6 中：
 #   schedinfo                    调度参数、每 CPU 统计、进程表
+#   schedviz [cpu|io|mixed|forkburst|prio]   跑负载并打印调度时间线
 #   schedtest                    L1 不变量测试
+#   rrtest                       RR 策略测试（SCHED=rr CPUS=1）
 ./grade-lab-sched                # 一键评分（make grade）
 ./grade-lab-sched --usertests    # 同时跑上游回归测试
+tools/sched-compare              # 各策略在同样负载下的对比表
+tools/sched-viz.py -r "SCHED=rr CPUS=3" -c "schedviz -d mixed"   # HTML 甘特图
 ```
 
 写一个新策略：见 [doc/sched-api.md §7](doc/sched-api.md)。
@@ -47,7 +54,8 @@ make qemu SCHED=orig CPUS=1      # SCHED 选择 kernel/sched_<name>.c；参数�
 
 - [x] M0 初始化：导入上游 xv6-riscv，规划文档，基线 usertests 通过
 - [x] M1 调度框架 + 观测接口 + L0/L1 测试 + 评分脚本
-- [ ] M2 RR
+- [x] M2 RR（全局 FIFO 队列 + 固定时间片）
+- [x] M2.5 可视化与对比工具（`schedviz`、`sched-compare`、`sched-viz.py`、测试失败时打印时间线）
 - [ ] M3 Priority
 - [ ] M4 MLFQ
 - [ ] M5 Per-CPU 队列

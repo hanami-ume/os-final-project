@@ -56,14 +56,16 @@
 
 ### L2 策略性质（按策略区分，`CPUS=1`）
 
-**RR**（`user/rrtest.c`）
+**RR**（`user/rrtest.c`）✅ M2 已实现
 
 | 测试 | 判据 |
 |---|---|
-| `rr_fair` | N 个相同 CPU 密集进程跑固定时长，各自 `runticks` 的 Jain 公平指数 > 0.95，最大最小差 ≤ 2 个时间片 |
-| `rr_slice` | trace 中每段连续运行长度 == `timeslice`（最后一段和被 sleep 打断的除外） |
-| `rr_order` | trace 中 A 连续两次 RUN 之间，其他每个可运行进程各出现一次 |
-| `rr_sleep_reset` | 进程 sleep 唤醒后的第一段运行长度 == 完整时间片 |
+| `rr_slice` | trace 中每个以 PREEMPT 结束的运行区间长度 == `timeslice`（`CPUS=1` 时全局 tick 与本 CPU 时钟中断一一对应，所以可以要求严格相等）；其他区间 ≤ `timeslice` |
+| `rr_fair` | 4 个相同 CPU 密集进程跑到同一截止时间，各自 `runticks` 的 Jain 公平指数 ≥ 0.95，极差 ≤ 2 个时间片 |
+| `rr_order` | 所有子进程都运行过之后、第一个退出之前，RUN 序列以 4 为周期严格重复 |
+| `rr_sleep_reset` | 一个在时间片**中途**睡下的进程（每次计算 timeslice+1 个 tick），唤醒后第一个以 PREEMPT 结束的区间长度 == `timeslice` |
+
+RR 的 L2 suite 用默认时间片和 `TIMESLICE=4` 各跑一遍。测试有效性（变异测试）见 [`policies.md`](policies.md#rr时间片轮转m2)。
 
 **Priority**（`user/prtest.c`）
 
@@ -114,7 +116,7 @@ int    spawn(int n, int (*fn)(int), int *pids); // 子进程 i 以 fn(i) 的返�
 int    reap(int n, int *pids, int *statuses);   // 按 spawn 顺序收集退出码
 struct sched_params *params(void);              // 缓存的调度参数
 void   trace_start(void);
-int    trace_stop(struct sched_event *buf, int max); // 有丢失时返回 -1
+int    trace_stop(struct sched_event *buf, int max); // 有丢失时返回 -1；之后 CHECK 失败会打印这段调度
 int    trace_check_runs(struct sched_event *ev, int n);
 int    jain_index(uint64 *x, int n);            // ×1000
 ```
@@ -128,6 +130,8 @@ test rr_fair: OK
 test rr_slice: FAIL: slice length 3 != timeslice 2 (pid 5)
 ```
 
+`trace_stop()` 成功后，如果测试随后 `CHECK` 失败，会在 FAIL 行之后打印这段 trace 的时间线和进程表（见 [`tools.md`](tools.md)），评分脚本把它保存在 `grade-<suite>.out` 中。
+
 另有 `user/schedinfo.c`：打印调度参数、每 CPU 统计和进程表（调试用，类似 `ps`）。内核的 Ctrl-P（`procdump`）也会打印每个进程的 prio/level/cpu/run/wait/nsched。
 
 ## 5. 评分脚本 `grade-lab-sched` ✅
@@ -138,7 +142,7 @@ CI（`.github/workflows/test.yml`）在上游的 usertests、crash 测试之后�
 
 ```bash
 ./grade-lab-sched                  # 所有已存在的策略（kernel/sched_<name>.c）
-./grade-lab-sched -p rr            # 只评某个策略
+./grade-lab-sched -p rr            # 只评某个策略（别名同 SCHED：PR、MC，不区分大小写）
 ./grade-lab-sched --usertests      # 同时跑上游 usertests -q（每个配置约 70 秒）
 ./grade-lab-sched --list           # 列出 suite 和测试
 ./grade-lab-sched -v               # 显示 QEMU 输出
