@@ -15,6 +15,7 @@
 | [doc/testing.md](doc/testing.md) | 测试设计与评分方案 |
 | [doc/policies.md](doc/policies.md) | 各调度策略的设计说明 |
 | [doc/tools.md](doc/tools.md) | 调度可视化与策略对比工具 |
+| [doc/lab10-task2.md](doc/lab10-task2.md) | OS Lab 10 任务 2 方案 A（每 CPU MLFQ）：要求与实现、测试对照，验收演示 |
 
 ## 环境
 
@@ -43,7 +44,8 @@ make qemu SCHED=rr CPUS=1        # SCHED 选择 kernel/sched_<name>.c；参数�
 #   schedtest                    L1 不变量测试
 #   rrtest                       RR 策略测试（SCHED=rr CPUS=1）
 #   prtest                       优先级策略测试（SCHED=prio CPUS=1，可加 PREEMPT=0 / AGING_INTERVAL=0）
-#   mlfqtest                     MLFQ 测试（SCHED=mlfq CPUS=1）
+#   mlfqtest                     MLFQ 测试（SCHED=mlfq 或 percpu，CPUS=1）
+#   smptest                      多核测试（CPUS=3；SCHED=percpu 时全部适用）
 ./grade-lab-sched                # 一键评分（make grade）
 ./grade-lab-sched --usertests    # 同时跑上游回归测试
 tools/sched-compare              # 各策略在同样负载下的对比表
@@ -60,5 +62,5 @@ tools/sched-viz.py -r "SCHED=rr CPUS=3" -c "schedviz -d mixed"   # HTML 甘特�
 - [x] M2.5 可视化与对比工具（`schedviz`、`sched-compare`、`sched-viz.py`、测试失败时打印时间线）
 - [x] M3 Priority（20 级队列 + 位图；抢占/非抢占；aging）
 - [x] M4 MLFQ（4 层，配额 1/2/4/8，跨睡眠累计防刷级，周期 boost）
-- [ ] M5 Per-CPU 队列
+- [x] M5 Per-CPU MLFQ（每 CPU 4 层队列 + 独立锁；fork 放到最空闲的 CPU，唤醒回到上次的 CPU，空闲时偷取最高层进程）—— 即 OS Lab 10 任务 2 方案 A，见 [doc/lab10-task2.md](doc/lab10-task2.md)
 - [ ] M6 skeleton 与发布

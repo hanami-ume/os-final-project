@@ -51,8 +51,13 @@ struct sched_params {
   int prio_min;       // highest priority value (numerically smallest)
   int prio_max;       // lowest priority value (numerically largest)
   int prio_default;
-  int preemptive; // 1 if a newly runnable higher-priority process
-                  // preempts the running one at the next tick
+  int preemptive;  // 1 if a newly runnable higher-priority process
+                   // preempts the running one at the next tick
+  int percpu;      // 1 if each cpu has its own run queue
+  int steal;       // 1 if idle cpus steal from other cpus' queues
+  int wake_affine; // 1 if a woken process goes back to its last cpu
+  int idle_poll;   // timer cycles an idle cpu polls for work before it
+                   // sleeps until its next tick, 0 = never
 };
 
 // Trace event types.

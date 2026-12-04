@@ -50,7 +50,8 @@ endif
 # Optional scheduler parameters (see kernel/sched_param.h), e.g.
 #   make qemu SCHED=rr TIMESLICE=4 TICK_INTERVAL=100000
 SCHED_PARAMS = TICK_INTERVAL TIMESLICE PRIO_MIN PRIO_MAX PRIO_DEFAULT \
-               AGING_INTERVAL PREEMPT MLFQ_LEVELS MLFQ_BOOST MLFQ_SLICE0
+               AGING_INTERVAL PREEMPT MLFQ_LEVELS MLFQ_BOOST MLFQ_SLICE0 \
+               PCPU_STEAL PCPU_AFFINITY PCPU_POLL
 SCHED_DEFS = -DSCHED_POLICY=sched_$(SCHED) \
              $(foreach v,$(SCHED_PARAMS),$(if $($(v)),-D$(v)=$($(v))))
 
@@ -142,7 +143,7 @@ _%: %.o $(ULIB) $U/user.ld
 
 # Scheduler test programs also link the scheduler test library.
 SCHEDLIB_PROGS = $U/_schedtest $U/_schedinfo $U/_rrtest $U/_schedviz \
-                 $U/_prtest $U/_mlfqtest
+                 $U/_prtest $U/_mlfqtest $U/_smptest
 SCHEDLIB_OBJS = $U/schedlib.o $U/schedreport.o
 $(SCHEDLIB_PROGS): $(SCHEDLIB_OBJS)
 $(SCHEDLIB_PROGS): ULIB += $(SCHEDLIB_OBJS)
@@ -195,6 +196,7 @@ UPROGS=\
 	$U/_schedviz\
 	$U/_prtest\
 	$U/_mlfqtest\
+	$U/_smptest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

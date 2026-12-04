@@ -8,7 +8,7 @@
 | `rr` | `kernel/sched_rr.c` | M2 | ✅ |
 | `prio` | `kernel/sched_prio.c` | M3 | ✅ |
 | `mlfq` | `kernel/sched_mlfq.c` | M4 | ✅ |
-| `percpu` | `kernel/sched_percpu.c` | M5 | 待做 |
+| `percpu` | `kernel/sched_percpu.c` | M5 | ✅（OS Lab 10 任务 2 方案 A） |
 
 ---
 
@@ -195,3 +195,155 @@ boost 的实现：
 | 旧的 boost 实现（死循环） | `mlfq_boost`（超时） |
 
 "最底层不轮转"一开始漏网，于是新增了 `mlfq_bottom_rr`。
+
+## percpu：每 CPU MLFQ（M5）
+
+这一节同时是 OS Lab 10 任务 2 方案 A 的设计说明。要求逐条对照、验收演示见 [`lab10-task2.md`](lab10-task2.md)。
+
+### 设计
+
+**每个 CPU 一个 MLFQ**（`struct runqueue rqs[NCPU]`）：
+- `MLFQ_LEVELS` 级 FIFO 队列（默认 4）、非空级位图 `nonempty`、排队数 `nr`，以及**自己的锁**。
+- 结构体按 64 字节对齐，不同 CPU 的队列不共享 cache line。
+
+单个 CPU 内部的规则与 `mlfq` 完全相同：
+- 配额 `MLFQ_SLICE0 << k`；
+- 跨睡眠累计，防止刷级；
+- 用完降级；最底层轮转；
+- 新进程在 level 0；
+- 周期 boost。
+
+所以 `CPUS=1` 时 `percpu` 必须通过全部 `mlfqtest`。
+
+多核部分：
+
+| 事件 | 放到哪个 CPU 的队列 |
+|---|---|
+| fork（`ENQ_NEW`） | 负载最轻的 CPU。负载 = 排队数 + 正在运行的 1 个；平局时优先当前 CPU，其次编号小的 |
+| 唤醒（`ENQ_WAKEUP`） | 上次运行的 CPU（`p->acct.last_cpu`，缓存亲和性）；`PCPU_AFFINITY=0` 时为负载最轻的 CPU |
+| 被抢占 / 主动让出 | 当前 CPU |
+
+- **本 CPU 抢占**：
+  - `should_preempt(cur, newp)` 只在 `newp` 进入的队列正是 `cur` 所在 CPU 的队列（`newp->se.cpu_hint == cur->acct.last_cpu`），并且 `newp` 层级更高时返回 1。
+  - `tick` 也只看本 CPU 队列的最高非空级。
+  - 全局队列的 `mlfq` 会让任何一个 CPU 让位，这里不会。
+- **偷取**（`steal`，本地队列为空时由框架调用）：
+  1. **不加锁**读各 CPU 的 `nr`、`nonempty`，选出受害者：任何有排队进程的 CPU。优先选最高非空级更高的，同级选排队更多的。
+     - **空闲 CPU 上唯一的排队进程也偷**：那个 CPU 正睡在 `wfi` 里，要等到它自己的下一个时钟中断（最多一个 tick）才会去运行，而小偷现在就能运行。见下面"开发中发现的问题" 1。
+  2. 只拿**受害者一把锁**，复查后摘下它最高非空级的**队尾**进程。这样拿到的是高优先级进程，而且是在那一级中最晚排队、最不可能马上在受害者上运行的那个。
+  3. 把受害者编号写入 `*victim`，框架据此记录 EV_STEAL。
+- **boost**：
+  - CPU0 每 `MLFQ_BOOST` tick 把全局 `boost_gen` 加 1，然后**依次**锁住每个 CPU 的队列，把排队进程移回 level 0。
+  - 正在运行或睡眠的进程在下一次 `tick` 或入队时通过 `gen` 赶上，与 `mlfq` 相同。
+- **空闲 CPU**：
+  - `pick_next` 先不加锁看 `nr`，为 0 就直接返回，避免空闲 CPU 在循环里反复抢别人要用的锁。
+  - **先轮询再睡**（`idle` 回调，`PCPU_POLL`，默认 0.1 tick）：
+    - 没有 IPI，CPU 一旦进了 `wfi`，就要等自己的下一个时钟中断才会发现新入队的进程，或去偷取。
+    - 所以空闲 CPU 先在 `PCPU_POLL` 个时钟周期内不加锁地看各队列的 `nr`（关闭偷取时只看自己的），有进程就回到调度循环，超时才 `wfi`。
+    - 轮询期间开中断。
+    - 这与 Linux 虚拟机里的 haltpoll 是同一个思路：唤醒一个睡着的 CPU 代价高（这里是根本做不到），就先忙等一小会儿。
+    - 只对**刚空闲**的 CPU 有效。CPU 空闲超过 `PCPU_POLL` 就睡下，之后只能靠它自己的 tick 或别的 CPU 偷取。这正好覆盖 fork 风暴这类"CPU 不断短暂空闲"的负载。见"开发中发现的问题" 2。
+
+### 加锁
+
+- 顺序仍是 `p->lock → 队列锁`，**任何时候最多持有一把队列锁**：
+  - `enqueue`/`dequeue` 只拿目标队列的锁；
+  - `steal` 先无锁选择、再只拿受害者的锁；
+  - boost 逐个拿。
+  
+  因此不存在两个 CPU 互相等待对方队列锁的情况。
+- `nr`、`nonempty` 只在持有本队列锁时写，用原子读写，其他 CPU 可以无锁读。读到旧值只会让一次决定晚一个 tick。
+- `p->se.cpu_hint` 记录进程**最后一次被放入的队列**，只在 `enqueue` 中（持有 `p->lock`）修改：
+  - `dequeue` 靠它找到队列；
+  - 被偷走时它保持为受害者，所以并发的 `dequeue` 会在受害者队列上发现 `on_rq == 0`，什么也不做。
+
+### 框架改动
+
+- `steal` 回调改为 `steal(thief_cpu, &victim)`。原来 EV_STEAL 的 arg 用的是 `last_cpu`，对还没运行过的新进程是 -1，也不一定是被偷的队列。
+- 新增可选回调 `idle(cpu)`：调度循环无事可做、准备 `wfi` 之前调用，返回 1 表示可能有活了，再找一遍。
+- `struct sched_params` 新增 `percpu`、`steal`、`wake_affine`、`idle_poll`，测试据此决定哪些测试适用。`schedinfo` 会打印它们。
+- 新参数 `PCPU_STEAL`、`PCPU_AFFINITY`（默认 1）和 `PCPU_POLL`（默认 `TICK_INTERVAL / 10` 个时钟周期，0 = 不轮询），用于对照实验。
+
+### 参数
+
+`MLFQ_LEVELS`、`MLFQ_SLICE0`、`MLFQ_BOOST` 与 `mlfq` 共用，另有 `PCPU_STEAL`、`PCPU_AFFINITY`、`PCPU_POLL`。例如：
+
+```
+make qemu SCHED=percpu CPUS=3 MLFQ_LEVELS=3 PCPU_STEAL=0
+```
+
+### 开发中发现的问题
+
+1. **`usertests` 在 `CPUS=3` 下超时（真实 bug）**：
+   - 第一版偷取规则不偷"空闲 CPU 上唯一的排队进程"，理由是"它自己马上会运行"。
+   - 但 xv6 没有 IPI，空闲 CPU 睡在 `wfi` 里，要等到自己的下一个时钟中断（≈100 ms）才会运行。fork 又把新进程放到负载最轻的 CPU，往往正是一个空闲 CPU。
+   - 于是 `twochildren`（1000 轮 fork 两个子进程再等待）每一轮都要等一两个 tick，10 分钟也跑不完。smptest 全部通过，因为它们都是秒级负载，看不出来。
+   - 定位过程：
+     1. Ctrl-P 看进程表：有一个 RUNNABLE 进程在空闲 CPU 的队列里等着，三个 CPU 都在 `scheduler` 的 `wfi`（QEMU monitor 取 PC）。
+     2. 临时加了队列一致性检查，排除链表损坏。
+     3. 两次 Ctrl-P 对比，发现进度其实在走，只是很慢。
+   - 修复：任何排队进程都可以被偷，修改后 `twochildren` 8 秒通过。
+   - 回归测试 `smp_forkwait`：
+     - 100 轮 fork/exit/wait 必须在 20 tick 内完成。修复前 103 tick，修复后约 6 tick。
+     - 加了空闲轮询（问题 2）之后，连续 fork 时子进程所在的 CPU 一直在轮询，会自己接走子进程，旧规则不再显出问题。所以又加了一段：每轮 fork 前先让父进程的 CPU 忙 0.2 tick，等那个 CPU 睡下。旧规则下子进程每次要等 0.8 tick，修复后接近 0。
+     - 旧规则作为变异体保留。
+2. **`usertests` 的 `reparent2` 在 `CPUS=3` 下偶发"fork failed"（真实 bug，修好问题 1 之后才暴露出来）**：
+   - `reparent2` 循环 800 次：fork 一个子进程，子进程再 fork 两次后退出，留下 3 个孤儿交给 init 回收。init 回收得不够快，64 项的进程表就满了。
+   - 定位过程：
+     1. 在 `allocproc` 失败时临时打印进程表：约 55 个 ZOMBIE 等着 init 回收，init 自己是 RUNNABLE，已经降到 level 1–3。回收 `usertests` 这么大的进程映像本身就要不少 CPU，init 因此被降级。
+     2. 对照：全局队列的 `mlfq` 完整跑 `usertests` 4/4 通过，`percpu` 失败约 2/7。单独跑 `usertests reparent2`，两者都会失败。触发条件之一是 `usertests` 先调用 `countfree()` 把内存全部 sbrk 一遍，自己写的复现程序加上这一步才能复现。
+     3. 试验：让 init 永不降级，`percpu` 6/6 通过。所以问题出在"降了级的 init 等不到 CPU"。
+     4. 抓 trace：CPU0 几乎整段时间都空闲，睡在 `wfi` 里。init 每次被唤醒，都排在忙碌 CPU 的队列里，要等大约 1 ms，直到那个 CPU 跑完手上的进程、进入调度循环把它偷走。全局队列里，任何一个刚空出来的 CPU 都能马上取到 init。
+   - 试过但无效或更糟的修改：
+     - 从空闲受害者偷队头而不是队尾：没有改善；
+     - 唤醒时若上次的 CPU 空闲就放到唤醒者的 CPU：4/5；
+     - 上次的 CPU 有更高层的进程排队时，改放到最空闲的 CPU：1/6，更糟。
+   - 修复：空闲 CPU 先轮询再睡（见上面"设计"）。之后 `usertests reparent2` 单独跑 6/6、完整 `usertests` 连续 3 次通过（另见评分结果），耗时约 80 秒，与其他策略相当。
+   - 回归测试 `smp_idle_poll`：
+     - 一个子进程阻塞在管道上，它上次运行的 CPU 空闲。测试进程每轮写一个字节唤醒它，然后让自己的 CPU 忙 T（不到轮询窗口的一半）。
+     - 有轮询时，子进程平均约 20 µs 就开始运行。去掉轮询时约 3.5–5.5 ms：要等测试进程阻塞，它的 CPU 去偷取。
+     - 同时关闭偷取和亲和性时，这个测试不适用：唤醒的进程去负载最轻的 CPU，可能是早已睡下的那个，又没有别的 CPU 能偷，只能等它自己的 tick（实测约 70 ms）。
+     - 写这个测试本身也踩了三个坑：
+       1. 用"每次 `burn(1)` 后调用 `uptime()`"来标定忙等时长，系统调用的开销占了大头，T 少了 10 倍。
+       2. 第一版每轮 fork 一个子进程，但 fork `smptest` 这么大的映像要约 4 ms，CPU 的空闲间隔超过了轮询窗口。
+       3. 轮询只覆盖刚空闲的 CPU，测试开始时各 CPU 早已睡下。所以先用 hog 让所有 CPU 忙到同一个 tick 再开始，而且不等待回收 hog，否则等待本身就超过了窗口。
+3. **EV_BOOST 与 DEMOTE 的顺序（`mlfq` 也有）**：
+   - 原来 boost 先递增 `boost_gen`、再移动队列，最后才记录 EV_BOOST。
+   - 多核时，另一个 CPU 上正在运行的进程可能恰好在这之间 tick，赶上新的 gen 回到 level 0，又立刻降到 level 1。于是在 trace 里，它的 DEMOTE 出现在 EV_BOOST **之前**，boost 之后的第一次降级变成了 1→2，`smp_boost` 偶发误报。
+   - 修复：先记录 EV_BOOST，再让新的 gen 可见（`mlfq` 同样修改）。测试对与 boost 同一 tick、来自尚未看到 boost 的 CPU 的降级也做了容忍。
+4. **测试的写法本身会放过 bug**（都是变异测试发现的）：
+   - **亲和性**：`pause()` 的睡眠者每个 tick 都按进程表顺序被 CPU0 一起唤醒。"唤醒放到最空闲的 CPU"的错误实现恰好每次都把同一个进程放回同一个 CPU，比例检查通过。改为由测试进程逐个写管道唤醒，并改成**精确判据**：唤醒后在别的 CPU 运行，必须有 EV_STEAL。
+   - **偷取顺序**：自然负载下，偷取会在 1 tick 内消除不平衡，受害者队列里很少同时有高、低层级的进程，"偷最底层"的错误实现查不出来。新增 `smp_steal_prio`，人为制造这种场景。
+   - **fork 放置**：原来用"EV_STEAL 紧挨在 RUN 之前"判断是否偷来的，但两个事件之间可能插入别的 CPU 的事件。改为在回放中给进程打标记，并改用更直接的判据：子进程不经偷取就在父进程以外的 CPU 上第一次运行。
+   - **抢占延迟看平均值不可靠**：`smp_local_preempt` 原来要求唤醒进程的平均等待 ≤ 1.5 tick。但 boost 之后的一段时间里，CPU 密集进程在 level 0、配额 1 tick，即使完全不抢占，平均等待也可能很低："不抢占"变体有一次平均只有 0.7 tick。改为只看"被唤醒时，它将运行的 CPU 上正在运行更低层进程"的那些唤醒，要求它们在下一个 tick 内运行。这仍不能每次都抓到"不抢占"变体：有时唤醒恰好与底层的轮转同步，每次只等约 1 tick（trace 中可以看到是配额用完的轮转，不是抢占）。
+   - **trace 顺序的竞争造成误报**：EV_WAKE 在进程入队**之前**记录，EV_STEAL 在偷到**之后**记录。唤醒者正在等受害者的锁时，小偷偷走了一个低层进程。这时 trace 里那个高层进程看起来已经在受害者队列里，`smp_steal_prio` 因此偶发报"偷了低层"，在几个与偷取无关的变体上都出现过。改为不计偷取前 50 µs 内才变为 RUNNABLE 的进程，并要求"混杂"场景至少出现一次。
+   - **"不抢占"变体等价**：只去掉 `should_preempt` 并不是 bug，因为 `tick` 本来就检查本 CPU 队列里有没有更高层的进程，延迟同样是一个 tick。真正的"不按层级抢占"要两处都去掉。
+5. **`char` 在 RISC-V 上是无符号的**：测试回放中"未知层级 = -1"存在 `char` 里会变成 255，第一版因此误报。
+
+### 测试有效性
+
+`smptest` 的判据见 [`testing.md`](testing.md)。在 `CPUS=3` 下用下面的变体验证测试能抓到 bug：
+
+| 变体 | 被哪些测试抓到（最后一轮） |
+|---|---|
+| 不偷取（`steal` 总是返回 0，但声称有偷取） | `smp_steal`（"no process was stolen"）、`smp_forkwait`、`smp_steal_prio` |
+| 偷取时跳过所有 CPU（选不出受害者） | `smp_steal`、`smp_forkwait`、`smp_steal_prio` |
+| 旧规则：不偷空闲 CPU 上唯一的排队进程（问题 1） | `smp_forkwait`（"children forked after a long idle waited 0.7 ticks on average"） |
+| 偷最底层而不是最高层的进程 | `smp_steal_prio`（"3 of 23 steals did not take the highest-level process"）、`smp_steal` |
+| fork 总是放在当前 CPU（只靠偷取分散） | `smp_balance`（"only 0 new processes were placed on another cpu"）、`smp_local_preempt` |
+| 唤醒时放到最空闲的 CPU（无亲和性，但声称有） | `smp_affinity`（"4 woken processes ran on another cpu without being stolen"）、`smp_steal_prio` |
+| 跨 CPU 抢占（`should_preempt` 不看 CPU） | `smp_local_preempt`（"56 of 131 preemptions ... were for nothing"） |
+| 不按层级抢占（`should_preempt` 和 `tick` 都不抢占） | `smp_local_preempt`（"25 of 31 processes woken while a lower-level hog ran on their cpu waited more than 1.25 ticks"）。不是每次都能抓到，见问题 4 |
+| boost 只处理 CPU0 的队列、不更新 gen | `smp_boost` |
+| 不做 boost（但声称有） | `smp_boost`（"no boost found"） |
+| 空闲 CPU 不轮询，但声称轮询（问题 2） | `smp_idle_poll`（"waited 4064 us on average (the waker's cpu was busy for 5000 us)"） |
+| `tick` 看错 CPU 的队列（总看 CPU0） | `smp_local_preempt`（无谓抢占），**7 次里抓到 4 次** |
+
+12 个变体中，11 个在最后一轮被抓到。
+
+漏掉的 `tick` 看错队列：
+- 唤醒时，`should_preempt` 已经由框架对**所有** CPU 检查过，并给正确的 CPU 置了 `need_resched`。`tick` 里的"本地有更高层进程就让出"只是后备。
+- 所以这个变体只在 CPU0 的队列恰好有更高层进程、而别的 CPU 正好 tick 时才表现出来（无谓抢占），近乎等价变体。
+
+`percpu` 在 `CPUS=1` 下还要通过全部 `mlfqtest`，因此 `mlfq` 的 10 个变体所对应的单核规则同样受到检查。
+

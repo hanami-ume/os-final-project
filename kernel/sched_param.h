@@ -50,4 +50,15 @@
 #define MLFQ_SLICE0 1
 #endif
 
+// Per-cpu queues (percpu).
+#ifndef PCPU_STEAL
+#define PCPU_STEAL 1 // 1 = idle cpus steal work from other cpus
+#endif
+#ifndef PCPU_AFFINITY
+#define PCPU_AFFINITY 1 // 1 = wake up on the last cpu, 0 = least loaded
+#endif
+#ifndef PCPU_POLL
+#define PCPU_POLL (TICK_INTERVAL / 10) // idle polling, timer cycles; 0 = off
+#endif
+
 #endif

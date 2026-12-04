@@ -28,6 +28,9 @@ print_params(void)
       printf("%d ", sp->level_slice[i]);
     printf("\n");
   }
+  if (sp->percpu)
+    printf("percpu: steal=%d wake_affine=%d idle_poll=%d\n", sp->steal,
+           sp->wake_affine, sp->idle_poll);
 }
 
 static void

@@ -231,7 +231,7 @@ scheduler(void)
   struct proc *p;
   struct cpu *c = mycpu();
   int id = cpuid();
-  int stolen;
+  int stolen, victim;
 
   c->proc = 0;
   for (;;) {
@@ -246,10 +246,13 @@ scheduler(void)
     stolen = 0;
     p = cur_policy->pick_next(id);
     if (p == 0 && cur_policy->steal) {
-      p = cur_policy->steal(id);
+      victim = -1;
+      p = cur_policy->steal(id, &victim);
       stolen = (p != 0);
     }
     if (p == 0) {
+      if (cur_policy->idle && cur_policy->idle(id))
+        continue;
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
       continue;
@@ -267,7 +270,7 @@ scheduler(void)
     // before jumping back to us.
     if (stolen) {
       c->stat.steals++;
-      sched_trace(EV_STEAL, p, p->acct.last_cpu);
+      sched_trace(EV_STEAL, p, victim);
     }
     if (p->acct.last_cpu >= 0 && p->acct.last_cpu != id)
       p->acct.migrations++;
