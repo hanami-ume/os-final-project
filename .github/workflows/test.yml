@@ -1,0 +1,22 @@
+on: [push, pull_request]
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y gcc-riscv64-linux-gnu qemu-system-riscv clang-format bc
+      - run: make fmt && git diff --exit-code
+      - run: make kernel/kernel fs.img
+      - run: ./test-xv6.py usertests
+      # The log-recovery test crashes QEMU while logstress runs (at a random
+      # moment, see test-xv6.py); retry it once in case no attempt hit.
+      - run: ./test-xv6.py crash || ./test-xv6.py crash
+      - run: ./grade-lab-sched -p orig  # e.g. -p orig,rr when rr is done
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install riscv64-elf-gcc
+      - run: make kernel/kernel fs.img

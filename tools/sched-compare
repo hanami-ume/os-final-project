@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Run the same workloads under several scheduling policies and compare.
+
+    tools/sched-compare                       # all policies, CPUS=1 and 3
+    tools/sched-compare -p rr,orig -c 3 -w cpu,mixed -n 3
+    tools/sched-compare -m TIMESLICE=4        # extra make variables
+
+For every (policy, cpus) pair this boots xv6 once and runs
+`schedviz -s <workload>` for each workload, `-n` times, and reports the
+average of each metric (see doc/testing.md, "Tools").
+"""
+
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from xv6run import ROOT, Xv6, Xv6Error  # noqa: E402
+
+POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
+ALIASES = {"pr": "prio", "mc": "percpu"}
+WORKLOADS = ["cpu", "io", "mixed", "forkburst"]
+# Metrics shown, in order: (key, header, decimals).
+COLUMNS = [("span", "span", 1), ("util", "util%", 0), ("jain", "jain", 0),
+           ("resp", "resp", 1), ("wait", "wait", 1),
+           ("switches", "switch", 0), ("migr", "migr", 0),
+           ("steals", "steal", 0), ("rq_spins", "spins", 0)]
+
+
+def parse_summary(text):
+    for line in text.splitlines():
+        if line.startswith("SUMMARY "):
+            return dict(kv.split("=", 1) for kv in line.split()[1:])
+    raise Xv6Error("no SUMMARY line in output:\n" + text)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("-p", "--policies", help="comma-separated policies")
+    ap.add_argument("-c", "--cpus", default="1,3",
+                    help="comma-separated cpu counts (default 1,3)")
+    ap.add_argument("-w", "--workloads", default=",".join(WORKLOADS))
+    ap.add_argument("-n", "--repeat", type=int, default=1)
+    ap.add_argument("-t", "--ticks", type=int, help="schedviz -t")
+    ap.add_argument("-m", "--make", action="append", default=[],
+                    help="extra make variable, e.g. TIMESLICE=4")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    args = ap.parse_args()
+
+    if args.policies:
+        policies = [ALIASES.get(p.lower(), p.lower())
+                    for p in args.policies.split(",")]
+    else:
+        policies = [p for p in POLICIES if os.path.exists(
+            os.path.join(ROOT, "kernel", "sched_%s.c" % p))]
+    cpus = [int(c) for c in args.cpus.split(",")]
+    workloads = args.workloads.split(",")
+    targ = " -t %d" % args.ticks if args.ticks else ""
+
+    rows = []
+    for ncpu in cpus:
+        for pol in policies:
+            margs = ["SCHED=" + pol, "CPUS=%d" % ncpu] + args.make
+            sys.stderr.write("booting %s ...\n" % " ".join(margs))
+            try:
+                with Xv6(margs, verbose=args.verbose) as vm:
+                    for w in workloads:
+                        runs = [parse_summary(vm.run("schedviz -s%s %s" %
+                                                     (targ, w)))
+                                for _ in range(args.repeat)]
+                        avg = {}
+                        for key, _, _ in COLUMNS:
+                            vals = [float(r[key]) for r in runs]
+                            avg[key] = sum(vals) / len(vals)
+                        rows.append((w, ncpu, pol, avg))
+            except Xv6Error as e:
+                sys.stderr.write("%s: %s\n" % (" ".join(margs), e))
+
+    # One table per workload, so that the policies line up.
+    print("times in ticks; resp = first run - creation; "
+          "jain = fairness x1000; averages of %d run(s)" % args.repeat)
+    for w in workloads:
+        print("\nworkload %s" % w)
+        hdr = "%-8s %4s " % ("policy", "cpus") + " ".join(
+            "%7s" % h for _, h, _ in COLUMNS)
+        print(hdr)
+        print("-" * len(hdr))
+        for rw, ncpu, pol, avg in rows:
+            if rw != w:
+                continue
+            cells = ["%7.*f" % (dec, avg[key]) for key, _, dec in COLUMNS]
+            print("%-8s %4d " % (pol, ncpu) + " ".join(cells))
+
+
+if __name__ == "__main__":
+    main()
