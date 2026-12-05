@@ -34,6 +34,9 @@
 //     an idle cpu, and look at the optional idle callback
 //     (doc/sched-api.md) and PCPU_POLL.
 //
+// sched_ncpu() is the number of cpus that run the scheduler (CPUS=n);
+// only rqs[0 .. sched_ncpu()-1] are used.
+//
 // Locking: p->lock -> queue lock, and NEVER more than one queue lock at a
 // time (two cpus stealing from each other would deadlock). Counters that
 // other cpus read without the lock must be read and written with
@@ -70,14 +73,6 @@ static int
 slice(int level)
 {
   return MLFQ_SLICE0 << level;
-}
-
-// Number of cpus that are running the scheduler.
-static int
-ncpu(void)
-{
-  int n = sched_ncpu();
-  return n < 1 ? 1 : n > NCPU ? NCPU : n;
 }
 
 static void
