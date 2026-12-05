@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+#
+# Generate the student skeleton of the scheduler lab from the reference
+# implementation (the committed HEAD of this repository).
+#
+#   tools/mkskeleton DIR              write the skeleton tree to DIR
+#   tools/mkskeleton --branch skeleton
+#                                     commit it to branch "skeleton"
+#
+# The skeleton is HEAD with:
+#   - the four policies to implement (kernel/sched_{rr,prio,mlfq,percpu}.c)
+#     replaced by the stubs in tools/skeleton/kernel/: interface, spec
+#     comments, TODOs; they compile, and panic when used;
+#   - the reference design documents removed (doc/policies.md,
+#     doc/lab10-task2.md, doc/PLAN.md) and links to them dropped;
+#   - README.md replaced by tools/skeleton/README.md;
+#   - this script and tools/skeleton/ removed.
+# The framework, sched_orig.c, all tests, the grader and the tools stay.
+#
+# The branch is an independent history: each commit's only parent is the
+# previous skeleton commit, so the reference code is not reachable from
+# it. Uncommitted changes are not included (it uses git archive HEAD).
+#
+# Before writing anything it checks that no removed document is still
+# referenced, and that the kernel builds with every policy.
+
+import argparse, os, re, shutil, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SKEL = os.path.join(ROOT, "tools", "skeleton")
+
+STUBS = ["sched_rr.c", "sched_prio.c", "sched_mlfq.c", "sched_percpu.c"]
+REMOVE = ["doc/policies.md", "doc/lab10-task2.md", "doc/PLAN.md",
+          "tools/mkskeleton", "tools/skeleton"]
+REMOVED_DOCS = ["policies.md", "lab10-task2.md", "PLAN.md"]
+POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
+
+# Sentences of the remaining documents that point into the removed ones.
+EDITS = {
+    "doc/testing.md": [
+        (r"测试有效性（变异测试）见 \[`policies\.md`\]\([^)]*\)。", ""),
+        (r"变异测试见 \[`policies\.md`\]\([^)]*\)。", ""),
+        (r"（回归测试，见 policies\.md）", "（回归测试）"),
+        (r"的回归测试，见 policies\.md）", "的回归测试）"),
+    ],
+    # Students' CI: the reference policies are not there; grade the
+    # baseline only (add your policies with -p when they are done).
+    ".github/workflows/test.yml": [
+        (r"- run: \./grade-lab-sched\n",
+         "- run: ./grade-lab-sched -p orig  # e.g. -p orig,rr when rr is done\n"),
+    ],
+}
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def make_tree(out):
+    os.makedirs(out, exist_ok=True)
+    if os.listdir(out):
+        sys.exit("mkskeleton: %s is not empty" % out)
+    archive = subprocess.run(["git", "-C", ROOT, "archive", "HEAD"],
+                             check=True, stdout=subprocess.PIPE).stdout
+    run(["tar", "-x", "-C", out], input=archive)
+
+    for f in STUBS:
+        shutil.copy(os.path.join(SKEL, "kernel", f),
+                    os.path.join(out, "kernel", f))
+    shutil.copy(os.path.join(SKEL, "README.md"), os.path.join(out, "README.md"))
+    for f in REMOVE:
+        p = os.path.join(out, f)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        elif os.path.exists(p):
+            os.unlink(p)
+
+    for f, edits in EDITS.items():
+        p = os.path.join(out, f)
+        s = open(p, encoding="utf-8").read()
+        for pat, rep in edits:
+            s, n = re.subn(pat, rep, s)
+            if n == 0:
+                sys.exit("mkskeleton: %s: pattern not found: %s" % (f, pat))
+        open(p, "w", encoding="utf-8").write(s)
+
+
+def check_tree(out):
+    bad = []
+    for d, _, files in os.walk(out):
+        for f in files:
+            if not f.endswith((".md", ".c", ".h", ".py")) and \
+               f not in ("Makefile", "grade-lab-sched"):
+                continue
+            p = os.path.join(d, f)
+            text = open(p, encoding="utf-8", errors="replace").read()
+            for doc in REMOVED_DOCS:
+                if doc in text:
+                    bad.append("%s mentions %s" % (os.path.relpath(p, out), doc))
+    if bad:
+        sys.exit("mkskeleton: references to removed documents:\n  " +
+                 "\n  ".join(bad))
+    for p in POLICIES:
+        r = subprocess.run(["make", "-s", "SCHED=" + p, "kernel/kernel"],
+                           cwd=out, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            sys.stdout.write(r.stdout.decode("utf-8", "replace"))
+            sys.exit("mkskeleton: the kernel does not build with SCHED=%s" % p)
+    run(["make", "-s", "clean"], cwd=out, stdout=subprocess.DEVNULL)
+
+
+def commit_tree(out, branch):
+    head = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                          check=True, stdout=subprocess.PIPE,
+                          text=True).stdout.strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"))
+        git = ["git", "-C", ROOT, "--work-tree", out]
+        run(git + ["add", "-A", "."], env=env)
+        tree = subprocess.run(git + ["write-tree"], env=env, check=True,
+                              stdout=subprocess.PIPE,
+                              text=True).stdout.strip()
+    parent = subprocess.run(["git", "-C", ROOT, "rev-parse", "-q", "--verify",
+                             "refs/heads/" + branch],
+                            stdout=subprocess.PIPE, text=True).stdout.strip()
+    if parent and subprocess.run(
+            ["git", "-C", ROOT, "rev-parse", parent + "^{tree}"],
+            check=True, stdout=subprocess.PIPE,
+            text=True).stdout.strip() == tree:
+        print("mkskeleton: %s is already up to date" % branch)
+        return
+    cmd = ["git", "-C", ROOT, "commit-tree", tree,
+           "-m", "Scheduler lab skeleton (generated from %s)" % head]
+    if parent:
+        cmd += ["-p", parent]
+    commit = subprocess.run(cmd, check=True, stdout=subprocess.PIPE,
+                            text=True).stdout.strip()
+    run(["git", "-C", ROOT, "update-ref", "refs/heads/" + branch, commit] +
+        ([parent] if parent else []))
+    print("mkskeleton: %s -> %s" % (branch, commit[:12]))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("dir", nargs="?", help="write the tree here")
+    g.add_argument("--branch", help="commit the tree to this branch")
+    args = ap.parse_args()
+
+    if args.dir:
+        make_tree(args.dir)
+        check_tree(args.dir)
+        print("mkskeleton: wrote %s" % args.dir)
+        return
+    with tempfile.TemporaryDirectory() as out:
+        make_tree(out)
+        check_tree(out)
+        commit_tree(out, args.branch)
+
+
+if __name__ == "__main__":
+    main()

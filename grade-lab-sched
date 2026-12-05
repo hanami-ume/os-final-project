@@ -158,6 +158,10 @@ def prog_exists(prog):
     return os.path.exists(os.path.join(ROOT, "user", "%s.c" % prog))
 
 
+# xv6's panic(): "panic: <message>", then all cpus stop.
+PANIC = r"^panic: ([^\r\n]*)\r?\n"
+
+
 class QEMU:
     def __init__(self, suite, verbose, log):
         self.verbose = verbose
@@ -198,7 +202,13 @@ class QEMU:
         return self.out[start:].decode("utf-8", "replace")
 
     def boot(self):
-        return self.read_until([r"^\$ "], 60, 0) == 0
+        """Returns None once the shell prompt appears, else the reason."""
+        r = self.read_until([r"^\$ ", PANIC], 60, 0)
+        if r == 0:
+            return None
+        if r == 1:
+            return "kernel panic: " + re.search(PANIC, self.text(), re.M).group(1)
+        return "xv6 did not boot"
 
     def send(self, s):
         self.proc.stdin.write(s.encode())
@@ -242,19 +252,27 @@ def run_suite(suite, verbose, report):
     log = []
     q = None
     all_ok = True
+    boot_failed = None
     for t in suite.tests:
         t0 = time.time()
+        if boot_failed:
+            # Booting is deterministic enough: do not wait for every test.
+            report(t, False, boot_failed, 0)
+            continue
         if q is None:
             q = QEMU(suite, verbose, log)
-            if not q.boot():
+            why = q.boot()
+            if why:
                 q.stop()
                 q = None
-                report(t, False, "xv6 did not boot", time.time() - t0)
+                report(t, False, why, time.time() - t0)
                 all_ok = False
+                if why.startswith("kernel panic"):
+                    boot_failed = why + " (during boot)"
                 continue
         start = len(q.out)
         q.send(t.cmd + "\n")
-        r = q.read_until([t.ok, t.fail], t.timeout, start)
+        r = q.read_until([t.ok, t.fail, PANIC], t.timeout, start)
         if r == 0:
             # Wait for the prompt so the next command starts cleanly.
             q.read_until([r"^\$ "], 10, start)
@@ -269,6 +287,9 @@ def run_suite(suite, verbose, report):
                    time.time() - t0)
             if prompt:
                 continue
+        elif r == 2:
+            m = re.search(PANIC, q.text(start), re.M)
+            report(t, False, "kernel panic: " + m.group(1), time.time() - t0)
         else:
             report(t, False, "timeout after %ds" % t.timeout, time.time() - t0)
         # Hung or crashed: reboot for the next test.
@@ -320,8 +341,14 @@ def main():
         suites = [s for s in suites if re.search(args.suite, s.name)]
 
     if args.list:
+        total = {}
         for s in suites:
-            print("%s: %s" % (s.name, " ".join(t.name for t in s.tests)))
+            pts = sum(t.points for t in s.tests)
+            total[s.policy] = total.get(s.policy, 0) + pts
+            print("%s (%d points): %s" %
+                  (s.name, pts, " ".join(t.name for t in s.tests)))
+        print("points: " + ", ".join("%s %d" % kv for kv in total.items()) +
+              "; total %d" % sum(total.values()))
         return
 
     score = [0, 0]
