@@ -35,13 +35,13 @@
 
 - [x] 策略 `percpu`：每 CPU MLFQ 就绪队列 + work stealing + 唤醒亲和性（同时满足 OS Lab 10 任务 2 方案 A，见 [`lab10-task2.md`](lab10-task2.md)）
 - [x] L3 多核测试 `smptest`（负载均衡、工作守恒、偷取顺序、亲和性、本核抢占、多核 boost、fork 延迟、空闲轮询、锁竞争数据、压力测试）
-- [ ] skeleton 分支与 lab 讲义（handout）
+- [x] skeleton 分支与 lab 讲义（handout）：`tools/mkskeleton`、[`handout.md`](handout.md)
 
 ### 可选扩展（时间允许）
 
 - [ ] 优先级反转演示 + 优先级继承（需要可睡眠锁的 owner 记录）
 - [ ] MLFQ 显式队列版本 vs 虚拟队列版本的对比
-- [ ] 不同策略在同一负载下的响应时间/周转时间对比报告（工具已有：`tools/sched-compare`）
+- [x] 不同策略在同一负载下的响应时间/周转时间对比报告：[`compare.md`](compare.md)
 
 ### 明确不做
 
@@ -61,7 +61,7 @@
 | **M3 Priority** ✅ | `sched_prio.c`：静态/动态、抢占/非抢占（编译选项）、aging；`prtest` | 优先级策略 | 抢占、饥饿/aging 测试通过 |
 | **M4 MLFQ** ✅ | `sched_mlfq.c`（显式队列：每层一个 FIFO；虚拟队列版本见可选扩展）；`mlfqtest` | MLFQ 策略 | 降级、I/O 保级、boost、防刷级测试通过；多 CPU 下 L1 通过 |
 | **M5 Per-CPU** ✅ | `sched_percpu.c`：每 CPU 的 MLFQ（Lab 10 任务 2 方案 A）+ 独立锁、work stealing、唤醒亲和性、空闲轮询；`smptest` | 多核调度 | `CPUS=3` 下 L1 + L3 通过，压力测试无死锁、无丢进程 |
-| **M6 发布** | skeleton 分支、handout、评分脚本完善、对比报告 | lab 发布包 | 一位未参与框架开发的同学按 skeleton 独立实现某个策略并通过评测 |
+| **M6 发布** ✅ | skeleton 分支、handout、评分脚本完善、对比报告 | lab 发布包 | 一位未参与框架开发的同学按 skeleton 独立实现某个策略并通过评测（已用第二套实现在 skeleton 上验证全部 4 个策略，见 `policies.md`；真人验证待做） |
 
 建议节奏（可按实际调整）：M1 是关键路径，接口在 M2 结束时冻结，之后 M3/M4/M5 可以并行。
 

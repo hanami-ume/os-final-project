@@ -108,13 +108,13 @@ xv6 没有 IPI，空闲 CPU 在 `wfi` 中等到自己的下一个时钟中断才
 | 测试 | 判据 | 适用 |
 |---|---|---|
 | `smp_balance` | 2×ncpu 个各 8 tick 的 CPU 密集进程：总耗时 ≤ 理想值×1.3 + 3 tick；每个 CPU 运行这些进程的时间 ≥ 总耗时的 70%。per-CPU 队列下还要求：每个 CPU 都有新进程**不经偷取**就在它上面第一次运行（fork 时就分散了） | 所有 |
-| `smp_steal` | 2×ncpu+1 个长度不同（2, 5, 8, … tick）的 CPU 密集进程 + ncpu 个 I/O 进程，一些 CPU 必然先空下来：(1) **工作守恒**：每个进程每次等待中，"有 CPU 空闲"的时间 ≤ 2 tick；(2) 发生过偷取；(3) 每次偷取（EV_STEAL，arg = 受害者 CPU）拿走的进程，层级不低于受害者队列中其他已知进程 | `percpu && steal` |
-| `smp_steal_prio` | 专门构造"受害者队列里高低层级混杂"的场景（自然负载下偷取会在 1 tick 内消除不平衡，这种情况很少）：`6×ncpu` 个子进程，三分之一先沉到最底层再阻塞，三分之二直接阻塞（level 0；多放高层进程，前几次偷取之后受害者队列里仍有高层进程，2 核时也能构造出混杂）；测试进程用 `getpinfo` 查出上次运行在某个 CPU 上的子进程并全部 kill，再一起放行。其余进程回到各自 CPU（唤醒亲和），被清空的 CPU 去偷：每次偷取都必须拿受害者最高层级的进程。至少跑 3 轮；"混杂"偷取不足 3 次时继续加轮，最多 8 轮（场景依赖时机：一轮中途发生 boost 会把所有进程放回 level 0，小偷也可能在下一个进程被唤醒之前就偷走唯一的排队进程）。"混杂"偷取至少要出现 1 次（CI 上曾出现过 2 核 8 轮 0 次：原来高低层各一半，2 核时受害者上的高层进程很快被偷走或运行完，只剩低层进程，因此改成三分之二为高层），否则场景没有构造出来。在偷取前 50 µs 内才变为 RUNNABLE 的进程不计：EV_WAKE 在入队之前记录、EV_STEAL 在偷到之后记录，trace 中它可能显得已经在受害者队列里，实际上还在等受害者的锁 | `percpu && steal && nlevels≥2` |
+| `smp_steal` | 2×ncpu+1 个长度不同（2, 5, 8, … tick）的 CPU 密集进程 + ncpu 个 I/O 进程，一些 CPU 必然先空下来：(1) **工作守恒**：每个进程每次等待中，"有 CPU 空闲"的时间 ≤ 2 tick；(2) 发生过偷取；(3) 每次偷取（EV_STEAL，arg = 受害者 CPU）拿走的进程，层级不低于受害者队列中其他已知进程，允许 1 次例外（trace 竞争，见下一行） | `percpu && steal` |
+| `smp_steal_prio` | 专门构造"受害者队列里高低层级混杂"的场景（自然负载下偷取会在 1 tick 内消除不平衡，这种情况很少）：`6×ncpu` 个子进程，三分之一先沉到最底层再阻塞，三分之二直接阻塞（level 0；多放高层进程，前几次偷取之后受害者队列里仍有高层进程，2 核时也能构造出混杂）；测试进程用 `getpinfo` 查出上次运行在某个 CPU 上的子进程并全部 kill，再一起放行。其余进程回到各自 CPU（唤醒亲和），被清空的 CPU 去偷：偷取应当拿受害者最高层级的进程。至少跑 3 轮；"混杂"偷取不足 6 次时继续加轮，最多 8 轮（场景依赖时机：一轮中途发生 boost 会把所有进程放回 level 0，小偷也可能在下一个进程被唤醒之前就偷走唯一的排队进程）。"混杂"偷取至少要出现 1 次（CI 上曾出现过 2 核 8 轮 0 次：原来高低层各一半，2 核时受害者上的高层进程很快被偷走或运行完，只剩低层进程，因此改成三分之二为高层），否则场景没有构造出来。在偷取前 50 µs 内才变为 RUNNABLE 的进程不计：EV_WAKE 在入队之前记录、EV_STEAL 在偷到之后记录，trace 中它可能显得已经在受害者队列里，实际上还在等受害者的锁。50 µs 不能覆盖宿主机把持锁的 vCPU 线程挂起几毫秒的情况，所以判据是"取了低层的偷取 ×4 ≤ 混杂偷取"：偷最底层的错误实现在每次混杂偷取时都会取错（实测 9/9），正确实现只在这种罕见竞争中错一次 | `percpu && steal && nlevels≥2` |
 | `smp_affinity` | 每个 CPU 一个 CPU 密集进程 + ncpu 个 I/O 进程，I/O 进程各自读自己的管道，由测试进程**一次只写一个**（避免一批进程同时被唤醒时顺序巧合）：唤醒后的运行**全部**在上次运行的 CPU 上，除非中间有 EV_STEAL；同 CPU 比例 ≥ 70%；迁移次数 ≤ 运行次数的 30% | `percpu && wake_affine` |
 | `smp_local_preempt` | 同上的负载：回放 trace，找出"被唤醒时，它将要运行的那个 CPU 上正在运行一个层级更低的 CPU 密集进程"的唤醒（至少 10 次）。这种唤醒必须在那个 CPU 的下一个 tick 抢占它，等待超过 1.25 tick 的不得超过 10%。不按平均延迟判断：boost 刚发生时 CPU 密集进程在 level 0、配额 1 tick，即使不抢占平均延迟也很低；其他 CPU 上的进程不被无谓抢占（被抢占后本 CPU 上下一个运行的还是它自己，且这次运行中没有降级）的次数 ≤ 唤醒次数的 5% | `percpu && nlevels≥2` |
 | `smp_boost` | 2×ncpu 个 CPU 密集进程，在所有进程都至少降过一级之后的第一次 EV_BOOST 之后：每个进程的下一次 DEMOTE 都是到 level 1（说明它回到了 level 0），而且这些进程分布在 ≥ 2 个 CPU 上 | `nlevels≥2 && boost_interval>0` |
 | `smp_forkwait` | (1) 100 轮"fork 一个立即退出的子进程，再 wait"必须在 20 tick 内完成。子进程常被放到空闲 CPU 上，而空闲 CPU 睡在 `wfi` 里要等一个 tick；没有工作的 CPU 必须把它拿过来运行。(2) 再做 20 轮，每轮 fork 前让父进程的 CPU 忙 max(2×`idle_poll`, 0.2 tick)，保证子进程所在的 CPU 已经睡下（连续 fork 时它一直在轮询，会自己接走子进程，掩盖问题）：子进程从 EV_NEW 到 EV_RUN 平均必须 ≤ 0.1 tick（`usertests twochildren` 超时的回归测试，见 policies.md） | 除 `percpu && !steal` 外所有 |
-| `smp_idle_poll` | 刚空闲的 CPU 马上接走新入队的进程：一个子进程阻塞在管道上，它上次运行的 CPU 空闲；测试进程每轮写一个字节唤醒它，然后让自己的 CPU 忙 T（不到轮询窗口的一半，最多 0.05 tick），再读子进程的回复。子进程从 EV_WAKE 到 EV_RUN 的平均等待必须 ≤ T/4（实测约 20 µs；不轮询时要等测试进程阻塞、它的 CPU 去偷，约 T）。先用 hog 让各 CPU 忙到同一个 tick，保证开始时它们都"刚空闲"（`usertests reparent2` 进程表耗尽的回归测试，见 policies.md） | `percpu && idle_poll > 0 && (wake_affine \|\| steal)`：没有亲和性时，唤醒的进程去负载最轻的 CPU，可能是早已睡下的那个；这时只有正在轮询的 CPU 偷取才能马上接走它 |
+| `smp_idle_poll` | 刚空闲的 CPU 马上接走新入队的进程：一个子进程阻塞在管道上，它上次运行的 CPU 空闲；测试进程每轮写一个字节唤醒它，然后让自己的 CPU 忙 T（不到轮询窗口的一半，最多 0.05 tick），再读子进程的回复。子进程从 EV_WAKE 到 EV_RUN 的平均等待必须 ≤ T/4（实测约 20 µs；不轮询时要等测试进程阻塞、它的 CPU 去偷，约 T）。只评判子进程上次运行的 CPU 不是测试进程所在 CPU 的轮次（宿主机调度抖动可能让子进程跑到测试进程的 CPU 上，此后唤醒亲和性把它送回忙碌的 CPU，而其他 CPU 已空闲超过轮询窗口、睡到下一个 tick；这种状态最多持续 1 tick），凑够 28 轮为止，最多 100 轮，不够则失败（不轮询时就会这样）。先用 hog 让各 CPU 忙到同一个 tick，保证开始时它们都"刚空闲"（`usertests reparent2` 进程表耗尽的回归测试，见 policies.md） | `percpu && idle_poll > 0 && (wake_affine \|\| steal)`：没有亲和性时，唤醒的进程去负载最轻的 CPU，可能是早已睡下的那个；这时只有正在轮询的 CPU 偷取才能马上接走它 |
 | `smp_contention` | 4×ncpu 个混合进程，打印 picks、steals、`rq_spins`（`getschedstat` 前后差值）。只记录数据、总是通过，用于对比全局队列和 per-CPU 队列 | 所有 |
 | `smp_stress` | 2×ncpu 个 worker 跑 6 秒：fork/exit（检查退出码）、睡眠、管道乒乓、kill 正在运行的进程（退出码 -1）；全部 worker 正常结束，前后进程数相同。无 panic、无死锁、无丢进程 | 所有 |
 
@@ -159,7 +159,7 @@ test rr_slice: FAIL: slice length 3 != timeslice 2 (pid 5)
 
 ## 5. 评分脚本 `grade-lab-sched` ✅
 
-Python 编写，不依赖 MIT 的 `gradelib.py`，思路相同：对每个 suite（一个内核配置：`SCHED`、`CPUS`、额外 make 变量）构建内核、启动 QEMU、等待 shell 提示符，然后**每个测试作为一条单独的命令**（如 `schedtest progress`）输入，在该测试自己的超时（默认 60 秒）前匹配 `test <name>: OK` 或 `FAIL`。某个测试超时（挂住）后会重启 xv6 再跑下一个，因此一个测试挂住不会拖垮其余测试。有失败的 suite 的完整输出保存在 `grade-<suite>.out`。
+Python 编写，不依赖 MIT 的 `gradelib.py`，思路相同：对每个 suite（一个内核配置：`SCHED`、`CPUS`、额外 make 变量）构建内核、启动 QEMU、等待 shell 提示符，然后**每个测试作为一条单独的命令**（如 `schedtest progress`）输入，在该测试自己的超时（默认 60 秒）前匹配 `test <name>: OK` 或 `FAIL`。某个测试超时（挂住）后会重启 xv6 再跑下一个，因此一个测试挂住不会拖垮其余测试。内核 `panic` 时直接报出 panic 信息并重启，不等超时；启动时就 panic（例如 skeleton 中尚未实现的策略）则该 suite 其余测试立即判失败。有失败的 suite 的完整输出保存在 `grade-<suite>.out`。
 
 CI（`.github/workflows/test.yml`）在上游的 usertests、crash 测试之后运行 `./grade-lab-sched`。
 
@@ -167,7 +167,7 @@ CI（`.github/workflows/test.yml`）在上游的 usertests、crash 测试之后�
 ./grade-lab-sched                  # 所有已存在的策略（kernel/sched_<name>.c）
 ./grade-lab-sched -p rr            # 只评某个策略（别名同 SCHED：PR、MC，不区分大小写）
 ./grade-lab-sched --usertests      # 同时跑上游 usertests -q（每个配置约 70 秒）
-./grade-lab-sched --list           # 列出 suite 和测试
+./grade-lab-sched --list           # 列出 suite、测试和分数（每个策略的总分）
 ./grade-lab-sched -v               # 显示 QEMU 输出
 make grade GRADEFLAGS="-p orig --usertests"
 ```
