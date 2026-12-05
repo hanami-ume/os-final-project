@@ -912,6 +912,13 @@ test_smp_forkwait(void)
 // when the parent blocks on the reply and its cpu steals the child. The
 // child's cpu is idle for less than T between rounds, so it keeps polling.
 //
+// A round is judged only if the child last ran on another cpu than the
+// parent. If a hiccup of the host (a QEMU vcpu thread descheduled) lets the
+// parent's cpu take the child, wakeup affinity sends it back to the busy
+// parent's cpu, while the other cpus, idle for longer than the polling
+// window, sleep until their next tick; that lasts up to a tick, so rounds
+// go on until enough were judged.
+//
 
 static void
 test_smp_idle_poll(void)
@@ -945,9 +952,16 @@ test_smp_idle_poll(void)
   while (uptime() < deadline)
     burn(10);
 
-  int rounds = 30, skip = 2;
+  enum { WANT = 28, SKIP = 2, MAXR = 100 };
+  static char judge[MAXR];
+  int rounds = 0, judged = 0;
   trace_start();
-  for (int i = 0; i < rounds; i++) {
+  for (; rounds < MAXR && judged < WANT; rounds++) {
+    struct pinfo me, ch;
+    CHECK(pinfo_of(getpid(), &me) == 0 && pinfo_of(child, &ch) == 0,
+          "getpinfo");
+    judge[rounds] = rounds >= SKIP && ch.last_cpu != me.last_cpu;
+    judged += judge[rounds];
     CHECK(write(down[1], &b, 1) == 1, "write");
     burn(spin);
     CHECK(read(up[0], &b, 1) == 1, "read");
@@ -960,9 +974,9 @@ test_smp_idle_poll(void)
     CHECK(w == child || index_of(w, hogs, nh) >= 0, "wait returned %d", w);
   }
 
-  // Child: EV_WAKE -> EV_RUN, but the first wakeups (the hogs may still
-  // be running then). Times are in timer cycles: 10 per microsecond on
-  // QEMU virt.
+  // Child: EV_WAKE -> EV_RUN of the judged rounds (not the first ones:
+  // the hogs may still be running then). Times are in timer cycles: 10 per
+  // microsecond on QEMU virt.
   uint64 woke = 0, sum = 0, max = 0;
   int n = 0, k = 0;
   for (int i = 0; i < nev; i++) {
@@ -971,22 +985,28 @@ test_smp_idle_poll(void)
     if (ev[i].type == EV_WAKE)
       woke = ev[i].time;
     else if (ev[i].type == EV_RUN && woke) {
-      if (k++ >= skip) {
+      if (k < rounds && judge[k]) {
         uint64 d = ev[i].time - woke;
         sum += d;
         if (d > max)
           max = d;
         n++;
       }
+      k++;
       woke = 0;
     }
   }
-  CHECK(n >= rounds - skip - 1, "saw %d wakeups of %d", n, rounds - skip);
+  CHECK(k >= rounds - 1 && n > 0, "saw %d wakeups in %d rounds", k, rounds);
+  CHECK(judged >= WANT,
+        "in only %d of %d rounds was the child woken onto another cpu than "
+        "the waker's: it keeps ending up on the waker's cpu (idle cpus do not "
+        "take it while the waker is busy)",
+        judged, rounds);
   uint64 avg = sum / n;
   printf("smp_idle_poll: waker busy %d.%d ms after each wakeup; the woken "
-         "process started after avg %d us, max %d us\n",
+         "process started after avg %d us, max %d us (%d of %d rounds)\n",
          (int)(T / 10000), (int)(T / 1000 % 10), (int)(avg / 10),
-         (int)(max / 10));
+         (int)(max / 10), n, rounds);
   CHECK(avg * 4 <= T,
         "a process woken onto an idle cpu waited %d us on average (the "
         "waker's cpu was busy for %d us): the idle cpu did not pick it up",
