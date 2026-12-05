@@ -65,7 +65,7 @@ tools/mkskeleton /tmp/skel          # 生成到目录
 tools/mkskeleton --branch skeleton  # 提交到 skeleton 分支（独立历史，不含参考实现）
 ```
 
-它用 `tools/skeleton/kernel/` 中的存根（接口、规则说明、TODO；能编译，调用时 panic）替换 4 个策略文件，删掉参考设计文档（`policies.md`、`lab10-task2.md`、`PLAN.md`），换上学生版 README，并检查没有残留的引用、每个策略都能编译。只用已提交的内容（`git archive HEAD`）。
+它用 `tools/skeleton/kernel/` 中的存根（接口、规则说明、TODO；能编译，调用时 panic）替换 4 个策略文件，删掉参考设计文档（`policies.md`、`lab10-task2.md`、`PLAN.md`、`compare.md`），换上学生版 README，并检查没有残留的引用、每个策略都能编译。只用已提交的内容（`git archive HEAD`）。
 
 `tools/validation/` 是在 skeleton 上**只看讲义和存根**写的第二套实现，数据结构与参考实现不同（单链表扫描，而不是每层一个队列 + 位图）。它们全部通过评分，说明测试没有绑定参考实现的写法，见 [doc/policies.md](doc/policies.md#用第二套实现验证测试m6)：
 
