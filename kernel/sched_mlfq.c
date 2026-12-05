@@ -201,6 +201,10 @@ mlfq_periodic(uint64 now)
   if (MLFQ_BOOST <= 0 || now % MLFQ_BOOST != 0)
     return;
 
+  // Trace the boost before anyone can see the new generation, so that a
+  // process that catches up with it (and is then demoted) on another cpu
+  // is seen doing so after the EV_BOOST event.
+  sched_trace(EV_BOOST, 0, (int)(boost_gen + 1));
   rq_lock(&rq);
   uint64 g = ++boost_gen;
   // Processes already at level 0 stay where they are (only their
@@ -219,7 +223,6 @@ mlfq_periodic(uint64 now)
     }
   }
   rq_unlock(&rq);
-  sched_trace(EV_BOOST, 0, (int)g);
 }
 
 static void

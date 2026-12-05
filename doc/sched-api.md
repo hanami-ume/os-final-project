@@ -24,7 +24,8 @@
 | `tick(cur)` | **是** | 当前 CPU 时钟中断、`cur` 正在运行；返回 1 表示让出 CPU | `cur->lock` |
 | `should_preempt(cur, newp)` | 否 | `newp` 刚变成 RUNNABLE，对每个正在运行的 `cur` 询问是否抢占 | `newp->lock` |
 | `periodic(now)` | 否 | CPU0 每 tick 一次（aging、boost） | 无 |
-| `steal(cpu)` | 否 | 本地 `pick_next` 返回 0 后调用，语义同 `pick_next` | 无 |
+| `steal(cpu, &victim)` | 否 | 本地 `pick_next` 返回 0 后调用，语义同 `pick_next`；把被偷的 CPU 写入 `*victim`（框架记入 EV_STEAL 的 arg） | 无 |
+| `idle(cpu)` | 否 | 仍然无事可做、CPU 将要 `wfi` 之前调用。返回 1 表示可能有活了，调度循环再找一遍；返回 0 则睡到下一个中断。用来先轮询一会儿再睡（没有 IPI 能叫醒睡着的 CPU） | 无 |
 | `setprio(p, prio)` | 否 | `setpriority` 系统调用；不实现则该调用返回 -1 | `p->lock` |
 | `params(out)` | 否 | 导出参数；`policy/ncpu/tick_interval` 由框架填写，其余初始为 0 | 无 |
 
@@ -67,6 +68,7 @@
 | `enqueue` / `dequeue` / `setprio` | `p->lock` | 获取**自己的**队列锁，返回前释放 |
 | `tick` | `cur->lock` | 只修改 `cur` 的字段；可以获取自己的队列锁 |
 | `pick_next` / `steal` | 无 | 获取队列锁；**同一时刻最多持有一把队列锁** |
+| `idle` | 无（中断关闭） | 可以开中断等待，但返回前必须关回去；最好不加锁 |
 | `periodic` | 无 | 逐个 `acquire(&p->lock)`；如需队列锁，按 `p->lock → rq_lock` 的顺序 |
 | `should_preempt` | `newp->lock` | 只读 `cur` 的 `prio`/`level`（允许读到略旧的值） |
 
@@ -122,6 +124,10 @@ struct sched_params {
   int aging_interval;    // aging 周期（tick），0 表示关闭
   int prio_min, prio_max, prio_default;
   int preemptive;        // 是否抢占式
+  int percpu;            // 是否每 CPU 一个就绪队列
+  int steal;             // 空闲 CPU 是否从其他 CPU 偷取
+  int wake_affine;       // 唤醒时是否放回上次运行的 CPU
+  int idle_poll;         // 空闲 CPU 睡下前轮询的时钟周期数，0 表示不轮询
 };
 
 struct sched_event {     // trace 事件

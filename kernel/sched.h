@@ -64,9 +64,18 @@ struct sched_policy {
   // (aging, MLFQ boost, ...).
   void (*periodic)(uint64 now);
 
-  // Optional. Like pick_next, but take a process from another cpu's
-  // queue when the local one is empty.
-  struct proc *(*steal)(int thief_cpu);
+  // Optional. Called when pick_next returned 0: take a process from
+  // another cpu's queue, and store that cpu in *victim (it is traced as
+  // the EV_STEAL argument). Same rules as pick_next.
+  struct proc *(*steal)(int thief_cpu, int *victim);
+
+  // Optional. Called when there is still nothing to run, before the cpu
+  // sleeps in wfi until its next interrupt. Return 1 if work may have
+  // appeared (the scheduler then looks again), 0 to sleep. Called with
+  // interrupts off; may turn them on while it waits, but must return with
+  // them off. Lets a policy poll briefly instead of sleeping, since there
+  // are no IPIs to wake a sleeping cpu when work arrives.
+  int (*idle)(int cpu);
 
   // Optional. Set p's priority. Called with p->lock held.
   // Return 0 on success, -1 if prio is invalid.

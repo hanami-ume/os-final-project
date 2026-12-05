@@ -99,15 +99,28 @@ RR 的 L2 suite 用默认时间片和 `TIMESLICE=4` 各跑一遍。测试有效�
 
 评分时跑默认配置（4 层，配额 1/2/4/8，boost 50）和 `MLFQ_LEVELS=3 MLFQ_SLICE0=2 MLFQ_BOOST=40`。变异测试见 [`policies.md`](policies.md#mlfq多级反馈队列m4)。
 
-### L3 多核与性能（`CPUS=3`）
+### L3 多核（`user/smptest.c`，`CPUS≥2`）✅ M5 已实现
 
-| 测试 | 判据 |
-|---|---|
-| `smp_balance` | 3×N 个 CPU 密集进程，各 CPU `picks` 最大/最小 < 2；空闲 tick 占比低 |
-| `smp_steal` | 所有进程初始都在 CPU0 上 fork，之后其他 CPU 的 `steals > 0`，最终负载均衡 |
-| `smp_affinity` | I/O 密集进程唤醒后在原 CPU 运行的比例 > 70%（`migrations / nsched` < 0.3） |
-| `smp_contention` | 同一负载下 `percpu` 策略的 `rq_spins` 总和显著小于全局队列策略（对比，记录数据，不强制） |
-| `smp_stress` | 长时间混合负载压力测试，无 panic、无死锁、无丢进程 |
+大部分判据在 scheduler trace 上做：测试按事件顺序**回放** trace，跟踪每个进程的状态（等待/运行/睡眠）、MLFQ 层级（EV_NEW/EV_DEMOTE/EV_BOOST），以及它在哪个 CPU 的队列里等待。"在哪个队列"只在能确定时记录：被抢占/让出的进程留在本 CPU；`wake_affine=1` 时唤醒的进程回到上次运行的 CPU；新进程的位置未知，不参与比较。
+
+xv6 没有 IPI，空闲 CPU 在 `wfi` 中等到自己的下一个时钟中断才会发现新任务，所以多核判据都允许 1 tick 的延迟。
+
+| 测试 | 判据 | 适用 |
+|---|---|---|
+| `smp_balance` | 2×ncpu 个各 8 tick 的 CPU 密集进程：总耗时 ≤ 理想值×1.3 + 3 tick；每个 CPU 运行这些进程的时间 ≥ 总耗时的 70%。per-CPU 队列下还要求：每个 CPU 都有新进程**不经偷取**就在它上面第一次运行（fork 时就分散了） | 所有 |
+| `smp_steal` | 2×ncpu+1 个长度不同（2, 5, 8, … tick）的 CPU 密集进程 + ncpu 个 I/O 进程，一些 CPU 必然先空下来：(1) **工作守恒**：每个进程每次等待中，"有 CPU 空闲"的时间 ≤ 2 tick；(2) 发生过偷取；(3) 每次偷取（EV_STEAL，arg = 受害者 CPU）拿走的进程，层级不低于受害者队列中其他已知进程 | `percpu && steal` |
+| `smp_steal_prio` | 专门构造"受害者队列里高低层级混杂"的场景（自然负载下偷取会在 1 tick 内消除不平衡，这种情况很少）：`6×ncpu` 个子进程，三分之一先沉到最底层再阻塞，三分之二直接阻塞（level 0；多放高层进程，前几次偷取之后受害者队列里仍有高层进程，2 核时也能构造出混杂）；测试进程用 `getpinfo` 查出上次运行在某个 CPU 上的子进程并全部 kill，再一起放行。其余进程回到各自 CPU（唤醒亲和），被清空的 CPU 去偷：每次偷取都必须拿受害者最高层级的进程。至少跑 3 轮；"混杂"偷取不足 3 次时继续加轮，最多 8 轮（场景依赖时机：一轮中途发生 boost 会把所有进程放回 level 0，小偷也可能在下一个进程被唤醒之前就偷走唯一的排队进程）。"混杂"偷取至少要出现 1 次（CI 上曾出现过 2 核 8 轮 0 次：原来高低层各一半，2 核时受害者上的高层进程很快被偷走或运行完，只剩低层进程，因此改成三分之二为高层），否则场景没有构造出来。在偷取前 50 µs 内才变为 RUNNABLE 的进程不计：EV_WAKE 在入队之前记录、EV_STEAL 在偷到之后记录，trace 中它可能显得已经在受害者队列里，实际上还在等受害者的锁 | `percpu && steal && nlevels≥2` |
+| `smp_affinity` | 每个 CPU 一个 CPU 密集进程 + ncpu 个 I/O 进程，I/O 进程各自读自己的管道，由测试进程**一次只写一个**（避免一批进程同时被唤醒时顺序巧合）：唤醒后的运行**全部**在上次运行的 CPU 上，除非中间有 EV_STEAL；同 CPU 比例 ≥ 70%；迁移次数 ≤ 运行次数的 30% | `percpu && wake_affine` |
+| `smp_local_preempt` | 同上的负载：回放 trace，找出"被唤醒时，它将要运行的那个 CPU 上正在运行一个层级更低的 CPU 密集进程"的唤醒（至少 10 次）。这种唤醒必须在那个 CPU 的下一个 tick 抢占它，等待超过 1.25 tick 的不得超过 10%。不按平均延迟判断：boost 刚发生时 CPU 密集进程在 level 0、配额 1 tick，即使不抢占平均延迟也很低；其他 CPU 上的进程不被无谓抢占（被抢占后本 CPU 上下一个运行的还是它自己，且这次运行中没有降级）的次数 ≤ 唤醒次数的 5% | `percpu && nlevels≥2` |
+| `smp_boost` | 2×ncpu 个 CPU 密集进程，在所有进程都至少降过一级之后的第一次 EV_BOOST 之后：每个进程的下一次 DEMOTE 都是到 level 1（说明它回到了 level 0），而且这些进程分布在 ≥ 2 个 CPU 上 | `nlevels≥2 && boost_interval>0` |
+| `smp_forkwait` | (1) 100 轮"fork 一个立即退出的子进程，再 wait"必须在 20 tick 内完成。子进程常被放到空闲 CPU 上，而空闲 CPU 睡在 `wfi` 里要等一个 tick；没有工作的 CPU 必须把它拿过来运行。(2) 再做 20 轮，每轮 fork 前让父进程的 CPU 忙 max(2×`idle_poll`, 0.2 tick)，保证子进程所在的 CPU 已经睡下（连续 fork 时它一直在轮询，会自己接走子进程，掩盖问题）：子进程从 EV_NEW 到 EV_RUN 平均必须 ≤ 0.1 tick（`usertests twochildren` 超时的回归测试，见 policies.md） | 除 `percpu && !steal` 外所有 |
+| `smp_idle_poll` | 刚空闲的 CPU 马上接走新入队的进程：一个子进程阻塞在管道上，它上次运行的 CPU 空闲；测试进程每轮写一个字节唤醒它，然后让自己的 CPU 忙 T（不到轮询窗口的一半，最多 0.05 tick），再读子进程的回复。子进程从 EV_WAKE 到 EV_RUN 的平均等待必须 ≤ T/4（实测约 20 µs；不轮询时要等测试进程阻塞、它的 CPU 去偷，约 T）。先用 hog 让各 CPU 忙到同一个 tick，保证开始时它们都"刚空闲"（`usertests reparent2` 进程表耗尽的回归测试，见 policies.md） | `percpu && idle_poll > 0 && (wake_affine \|\| steal)`：没有亲和性时，唤醒的进程去负载最轻的 CPU，可能是早已睡下的那个；这时只有正在轮询的 CPU 偷取才能马上接走它 |
+| `smp_contention` | 4×ncpu 个混合进程，打印 picks、steals、`rq_spins`（`getschedstat` 前后差值）。只记录数据、总是通过，用于对比全局队列和 per-CPU 队列 | 所有 |
+| `smp_stress` | 2×ncpu 个 worker 跑 6 秒：fork/exit（检查退出码）、睡眠、管道乒乓、kill 正在运行的进程（退出码 -1）；全部 worker 正常结束，前后进程数相同。无 panic、无死锁、无丢进程 | 所有 |
+
+每个测试都会打印测得的数据（例如 `smp_steal: 7 steals; waiting while a cpu was idle: longest 1.0, total 8.3 ticks`），方便写报告和调参。
+
+评分：`percpu` 跑 `CPUS=3`（每个 2 分）、`CPUS=2`、3 级队列（`MLFQ_LEVELS=3 MLFQ_SLICE0=2 MLFQ_BOOST=40`）、关闭偷取和亲和性（`PCPU_STEAL=0 PCPU_AFFINITY=0`，偷取、亲和性和空闲轮询的测试不适用）四套配置；其他策略在 `CPUS=3` 下跑 `smp_balance`、`smp_forkwait`、`smp_contention`、`smp_stress`（`mlfq` 另加 `smp_boost`）。`percpu` 在 `CPUS=1` 下还要通过全部 `mlfqtest`（单核时它就是 MLFQ）。
 
 ## 4. 测试库 `user/schedlib.h` ✅
 

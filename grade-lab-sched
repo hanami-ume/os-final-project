@@ -74,6 +74,12 @@ RR = ["rr_slice", "rr_fair", "rr_order", "rr_sleep_reset"]
 PR_COMMON = ["prio_order", "prio_requeue", "prio_rr_equal", "prio_syscall"]
 MLFQ = ["mlfq_new_top", "mlfq_demote", "mlfq_bottom_rr", "mlfq_io_stay",
         "mlfq_boost", "mlfq_gaming"]
+# L3: multi-core tests (user/smptest.c). SMP_ANY apply to every policy;
+# the others need per-cpu queues (percpu).
+SMP_ANY = ["smp_balance", "smp_forkwait", "smp_contention", "smp_stress"]
+SMP_PERCPU = ["smp_balance", "smp_steal", "smp_steal_prio", "smp_affinity",
+              "smp_local_preempt", "smp_boost", "smp_forkwait", "smp_idle_poll",
+              "smp_contention", "smp_stress"]
 
 
 def pr_suite(name, tests, make, points=1):
@@ -113,7 +119,32 @@ def l2_suites(policy):
     return []
 
 
-# smptest suites are added when M5 is written.
+def smp_suite(name, policy, cpus, tests, make=None, points=1):
+    return Suite(name, policy, cpus, "smptest",
+                 [Test(t, "smptest " + t, points=points, timeout=120)
+                  for t in tests], make=make)
+
+
+def l3_suites(policy):
+    if policy == "percpu":
+        # Per-cpu MLFQ (OS Lab 10, task 2, option A): the MLFQ rules on one
+        # cpu, then the multi-core tests with default and other parameters.
+        l3 = {"MLFQ_LEVELS": "3", "MLFQ_SLICE0": "2", "MLFQ_BOOST": "40"}
+        return [Suite("percpu-l2-cpu1", "percpu", 1, "mlfqtest",
+                      [Test(t, "mlfqtest " + t, timeout=90) for t in MLFQ]),
+                smp_suite("percpu-l3-cpu3", "percpu", 3, SMP_PERCPU, points=2),
+                smp_suite("percpu-l3-cpu2", "percpu", 2, SMP_PERCPU),
+                smp_suite("percpu-l3-cpu3-l3", "percpu", 3, SMP_PERCPU, l3),
+                # Without stealing and wakeup affinity, the tests of those
+                # do not apply; the rest must still hold.
+                smp_suite("percpu-l3-cpu3-nosteal", "percpu", 3,
+                          ["smp_balance", "smp_local_preempt", "smp_boost",
+                           "smp_contention", "smp_stress"],
+                          {"PCPU_STEAL": "0", "PCPU_AFFINITY": "0"})]
+    tests = SMP_ANY + (["smp_boost"] if policy == "mlfq" else [])
+    return [smp_suite("%s-l3-cpu3" % policy, policy, 3, tests)]
+
+
 POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
 # Same aliases as SCHED= in the Makefile.
 ALIASES = {"pr": "prio", "mc": "percpu"}
@@ -280,6 +311,7 @@ def main():
             continue
         suites += l1_suites(p)
         suites += l2_suites(p)
+        suites += l3_suites(p)
         if args.usertests:
             suites += usertests_suites(p)
 

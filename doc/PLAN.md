@@ -29,12 +29,12 @@
 - [x] 编译开关：`make qemu SCHED=orig|rr|prio|mlfq|percpu CPUS=n`
 - [ ] 用户态测试库 `schedlib` ✅ + L0 ✅ / L1 ✅ / L2 测试（RR ✅、Priority ✅、MLFQ ✅）
 - [x] 评分脚本 `make grade`（基于 Python，仿 MIT gradelib）
-- [ ] 上游 `usertests` 在所有策略下保持通过（`orig` ✅、`rr` ✅、`prio` ✅、`mlfq` ✅）
+- [x] 上游 `usertests` 在所有策略下保持通过（`orig` ✅、`rr` ✅、`prio` ✅、`mlfq` ✅、`percpu` ✅，`CPUS=1` 和 `CPUS=3`）
 
 ### 应该完成
 
-- [ ] 策略 `percpu`：每 CPU 就绪队列 + work stealing + 唤醒亲和性
-- [ ] L3 多核/性能测试（负载均衡、亲和性比例、锁竞争计数对比）
+- [x] 策略 `percpu`：每 CPU MLFQ 就绪队列 + work stealing + 唤醒亲和性（同时满足 OS Lab 10 任务 2 方案 A，见 [`lab10-task2.md`](lab10-task2.md)）
+- [x] L3 多核测试 `smptest`（负载均衡、工作守恒、偷取顺序、亲和性、本核抢占、多核 boost、fork 延迟、空闲轮询、锁竞争数据、压力测试）
 - [ ] skeleton 分支与 lab 讲义（handout）
 
 ### 可选扩展（时间允许）
@@ -60,7 +60,7 @@
 | **M2.5 工具** ✅ | `schedreport` 分析库；`schedviz`（时间线、进程表、CPU 表）；测试失败时自动打印时间线；`tools/sched-compare`、`tools/sched-viz.py`；`SCHED` 别名 | 可视化与对比工具 | 不改内核和接口；orig、rr 下可用 |
 | **M3 Priority** ✅ | `sched_prio.c`：静态/动态、抢占/非抢占（编译选项）、aging；`prtest` | 优先级策略 | 抢占、饥饿/aging 测试通过 |
 | **M4 MLFQ** ✅ | `sched_mlfq.c`（显式队列：每层一个 FIFO；虚拟队列版本见可选扩展）；`mlfqtest` | MLFQ 策略 | 降级、I/O 保级、boost、防刷级测试通过；多 CPU 下 L1 通过 |
-| **M5 Per-CPU** | `sched_percpu.c`：每 CPU 队列 + 锁、work stealing、唤醒亲和性；`smptest` | 多核调度 | `CPUS=3` 下 L1 + L3 通过，压力测试无死锁、无丢进程 |
+| **M5 Per-CPU** ✅ | `sched_percpu.c`：每 CPU 的 MLFQ（Lab 10 任务 2 方案 A）+ 独立锁、work stealing、唤醒亲和性、空闲轮询；`smptest` | 多核调度 | `CPUS=3` 下 L1 + L3 通过，压力测试无死锁、无丢进程 |
 | **M6 发布** | skeleton 分支、handout、评分脚本完善、对比报告 | lab 发布包 | 一位未参与框架开发的同学按 skeleton 独立实现某个策略并通过评测 |
 
 建议节奏（可按实际调整）：M1 是关键路径，接口在 M2 结束时冻结，之后 M3/M4/M5 可以并行。
