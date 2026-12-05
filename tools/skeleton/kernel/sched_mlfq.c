@@ -15,8 +15,9 @@
 //      how many times it gave up the cpu in between: sleeping must NOT
 //      refill the allotment, or a process could stay at the top by
 //      sleeping just before its slice ends (mlfq_gaming tests this). At
-//      the lowest level the allotment is refilled and the process goes to
-//      the back of the queue.
+//      the lowest level the allotment is refilled; the process goes to the
+//      back of the queue if another process of that level or higher is
+//      waiting, otherwise it just goes on (no needless context switch).
 //   5. Every MLFQ_BOOST ticks (0 = never), all processes move back to
 //      level 0: queued ones, and also running and sleeping ones.
 //

@@ -304,7 +304,9 @@ io_child(int i)
 // processes: whenever it wakes up while all of them are at a lower level,
 // it runs at once (rule 1). Levels are followed through the trace
 // (EV_DEMOTE, EV_BOOST), so wakeups right after a boost, when everybody
-// is at level 0, are not judged.
+// is at level 0, are not judged. Nor is a wakeup followed by a boost
+// before it runs: the boost puts the cpu-bound processes at its level, and
+// the rules do not say whether they queue in front of it or behind it.
 static void
 test_mlfq_io_stay(void)
 {
@@ -332,6 +334,7 @@ test_mlfq_io_stay(void)
     struct sched_event *e = &ev[i];
     if (e->type == EV_BOOST) {
       lvl[0] = lvl[1] = lvl[2] = iolvl = 0;
+      waking = 0;
       continue;
     }
     if (e->type == EV_DEMOTE) {

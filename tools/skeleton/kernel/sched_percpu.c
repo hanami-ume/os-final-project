@@ -12,7 +12,9 @@
 //   2. Processes at the same level take turns (round robin).
 //   3. A new process starts at level 0.
 //   4. Level k has an allotment of MLFQ_SLICE0 << k ticks; sleeping does
-//      not refill it.
+//      not refill it. At the lowest level, the end of an allotment gives
+//      up the cpu only if another process of that level or higher waits on
+//      this cpu (smp_local_preempt counts needless preemptions).
 //   5. Every MLFQ_BOOST ticks, every process on every cpu moves back to
 //      level 0.
 //

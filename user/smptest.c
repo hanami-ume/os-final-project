@@ -739,10 +739,13 @@ test_smp_local_preempt(void)
         "waited more than 1.25 ticks (longest %s): no preemption",
         r.late, r.eligible, fmt_ticks(r.late_max, b1));
   // ... and only that cpu's process: the hogs of other cpus are not
-  // preempted for it.
+  // preempted for it. (A hog that gives up the cpu at the end of its
+  // bottom-level allotment while nothing else waits there looks the same.)
   CHECK(r.spurious * 20 <= r.wakeruns,
         "%d of %d preemptions of cpu-bound processes were for nothing (the "
-        "same process ran again on that cpu); %d wakeups",
+        "same process ran again on that cpu: preempted for a process queued "
+        "on another cpu, or a yield at the end of a bottom-level allotment "
+        "with nobody waiting); %d wakeups",
         r.spurious, r.hog_preempts, r.wakeruns);
 }
 

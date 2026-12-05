@@ -159,7 +159,7 @@ test rr_slice: FAIL: slice length 3 != timeslice 2 (pid 5)
 
 ## 5. 评分脚本 `grade-lab-sched` ✅
 
-Python 编写，不依赖 MIT 的 `gradelib.py`，思路相同：对每个 suite（一个内核配置：`SCHED`、`CPUS`、额外 make 变量）构建内核、启动 QEMU、等待 shell 提示符，然后**每个测试作为一条单独的命令**（如 `schedtest progress`）输入，在该测试自己的超时（默认 60 秒）前匹配 `test <name>: OK` 或 `FAIL`。某个测试超时（挂住）后会重启 xv6 再跑下一个，因此一个测试挂住不会拖垮其余测试。有失败的 suite 的完整输出保存在 `grade-<suite>.out`。
+Python 编写，不依赖 MIT 的 `gradelib.py`，思路相同：对每个 suite（一个内核配置：`SCHED`、`CPUS`、额外 make 变量）构建内核、启动 QEMU、等待 shell 提示符，然后**每个测试作为一条单独的命令**（如 `schedtest progress`）输入，在该测试自己的超时（默认 60 秒）前匹配 `test <name>: OK` 或 `FAIL`。某个测试超时（挂住）后会重启 xv6 再跑下一个，因此一个测试挂住不会拖垮其余测试。内核 `panic` 时直接报出 panic 信息并重启，不等超时；启动时就 panic（例如 skeleton 中尚未实现的策略）则该 suite 其余测试立即判失败。有失败的 suite 的完整输出保存在 `grade-<suite>.out`。
 
 CI（`.github/workflows/test.yml`）在上游的 usertests、crash 测试之后运行 `./grade-lab-sched`。
 
@@ -167,7 +167,7 @@ CI（`.github/workflows/test.yml`）在上游的 usertests、crash 测试之后�
 ./grade-lab-sched                  # 所有已存在的策略（kernel/sched_<name>.c）
 ./grade-lab-sched -p rr            # 只评某个策略（别名同 SCHED：PR、MC，不区分大小写）
 ./grade-lab-sched --usertests      # 同时跑上游 usertests -q（每个配置约 70 秒）
-./grade-lab-sched --list           # 列出 suite 和测试
+./grade-lab-sched --list           # 列出 suite、测试和分数（每个策略的总分）
 ./grade-lab-sched -v               # 显示 QEMU 输出
 make grade GRADEFLAGS="-p orig --usertests"
 ```

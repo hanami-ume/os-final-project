@@ -15,6 +15,8 @@
 | [doc/testing.md](doc/testing.md) | 测试设计与评分方案 |
 | [doc/policies.md](doc/policies.md) | 各调度策略的设计说明 |
 | [doc/tools.md](doc/tools.md) | 调度可视化与策略对比工具 |
+| [doc/handout.md](doc/handout.md) | **实验讲义**（给学生）：任务、评分、报告要求 |
+| [doc/compare.md](doc/compare.md) | 策略对比实验数据与分析 |
 | [doc/lab10-task2.md](doc/lab10-task2.md) | OS Lab 10 任务 2 方案 A（每 CPU MLFQ）：要求与实现、测试对照，验收演示 |
 
 ## 环境
@@ -54,6 +56,23 @@ tools/sched-viz.py -r "SCHED=rr CPUS=3" -c "schedviz -d mixed"   # HTML 甘特�
 
 写一个新策略：见 [doc/sched-api.md §7](doc/sched-api.md)。
 
+## 发布（skeleton）
+
+本分支是参考实现。给学生的版本由脚本生成：
+
+```bash
+tools/mkskeleton /tmp/skel          # 生成到目录
+tools/mkskeleton --branch skeleton  # 提交到 skeleton 分支（独立历史，不含参考实现）
+```
+
+它用 `tools/skeleton/kernel/` 中的存根（接口、规则说明、TODO；能编译，调用时 panic）替换 4 个策略文件，删掉参考设计文档（`policies.md`、`lab10-task2.md`、`PLAN.md`），换上学生版 README，并检查没有残留的引用、每个策略都能编译。只用已提交的内容（`git archive HEAD`）。
+
+`tools/validation/` 是在 skeleton 上**只看讲义和存根**写的第二套实现，数据结构与参考实现不同（单链表扫描，而不是每层一个队列 + 位图）。它们全部通过评分，说明测试没有绑定参考实现的写法，见 [doc/policies.md](doc/policies.md#用第二套实现验证测试m6)：
+
+```bash
+tools/mkskeleton /tmp/v && cp tools/validation/*.c /tmp/v/kernel/ && (cd /tmp/v && ./grade-lab-sched)
+```
+
 ## 进度
 
 - [x] M0 初始化：导入上游 xv6-riscv，规划文档，基线 usertests 通过
@@ -63,4 +82,4 @@ tools/sched-viz.py -r "SCHED=rr CPUS=3" -c "schedviz -d mixed"   # HTML 甘特�
 - [x] M3 Priority（20 级队列 + 位图；抢占/非抢占；aging）
 - [x] M4 MLFQ（4 层，配额 1/2/4/8，跨睡眠累计防刷级，周期 boost）
 - [x] M5 Per-CPU MLFQ（每 CPU 4 层队列 + 独立锁；fork 放到最空闲的 CPU，唤醒回到上次的 CPU，空闲时偷取最高层进程）—— 即 OS Lab 10 任务 2 方案 A，见 [doc/lab10-task2.md](doc/lab10-task2.md)
-- [ ] M6 skeleton 与发布
+- [x] M6 发布：skeleton 生成脚本与存根、讲义 [doc/handout.md](doc/handout.md)、评分脚本（panic 快速失败、`--list` 显示分数）、策略对比报告 [doc/compare.md](doc/compare.md)、在 skeleton 上独立实现全部 4 个策略验证测试

@@ -14,7 +14,8 @@
 #   - the reference design documents removed (doc/policies.md,
 #     doc/lab10-task2.md, doc/PLAN.md) and links to them dropped;
 #   - README.md replaced by tools/skeleton/README.md;
-#   - this script and tools/skeleton/ removed.
+#   - this script, tools/skeleton/ and tools/validation/ (a second
+#     implementation of the policies) removed.
 # The framework, sched_orig.c, all tests, the grader and the tools stay.
 #
 # The branch is an independent history: each commit's only parent is the
@@ -31,7 +32,7 @@ SKEL = os.path.join(ROOT, "tools", "skeleton")
 
 STUBS = ["sched_rr.c", "sched_prio.c", "sched_mlfq.c", "sched_percpu.c"]
 REMOVE = ["doc/policies.md", "doc/lab10-task2.md", "doc/PLAN.md",
-          "tools/mkskeleton", "tools/skeleton"]
+          "tools/mkskeleton", "tools/skeleton", "tools/validation"]
 REMOVED_DOCS = ["policies.md", "lab10-task2.md", "PLAN.md"]
 POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
 
