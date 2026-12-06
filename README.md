@@ -18,6 +18,7 @@
 | [doc/handout.md](doc/handout.md) | **实验讲义**（给学生）：任务、评分、报告要求 |
 | [doc/compare.md](doc/compare.md) | 策略对比实验数据与分析 |
 | [doc/lab10-task2.md](doc/lab10-task2.md) | OS Lab 10 任务 2 方案 A（每 CPU MLFQ）：要求与实现、测试对照，验收演示 |
+| [doc/report-task2.md](doc/report-task2.md) | 期末实验报告草稿（第 1 章、2.1、2.2、2.3.2 任务二），含截图与图表清单 |
 
 ## 环境
 
