@@ -3,7 +3,7 @@
 本稿按飞书《期末实验报告》模板的章节编号写，定稿后贴回模板。
 
 - **【截图 N】**：要补的终端截图，写明了在哪个配置下运行什么命令，以及截图里应该能看到什么。命令都在本仓库实际运行过，输出与正文数字一致（具体数值每次运行略有不同）。
-- **【图 N】**：建议补的示意图或图表，写明了内容和画法。
+- **图 1–6** 在 `doc/figures/`，由 `doc/figures/make_figures.py` 生成（数据来自 `doc/compare.md`），可直接插入 Word。
 - 表格可以直接转成 Word 表格。
 - 1.1、1.2、2.1 是全组共用的部分，其他任务的内容留了"（待补充）"。
 
@@ -106,7 +106,9 @@ xv6 的每个 CPU 都在 `scheduler()` 里循环。它从 `proc[0]` 开始扫描
 | 4 | 第 k 层的配额为 `MLFQ_SLICE0 << k` 个 tick；在一层**累计**用完配额就降一层，睡眠不重置配额 | 计算进程沉到下层，并用长时间片减少切换；"在配额用完前主动睡眠"的进程无法赖在高层（防刷级） |
 | 5 | 每 `MLFQ_BOOST` 个 tick，所有进程回到最高层 | 防止下层进程饿死，并让行为改变了的进程重新分类 |
 
-> 【图 1】MLFQ 示意图：画 4 层队列，标出各层配额 1/2/4/8 tick。用箭头表示"新进程 → level 0"、"用完配额 → 降一层"、"boost → 全部回 level 0"，再画一个 I/O 进程停在 level 0、一个计算进程沉到 level 3。
+![图 1  多级反馈队列（MLFQ）的五条规则](figures/fig1-mlfq.png)
+
+*图 1  多级反馈队列（MLFQ）的五条规则*
 
 **③ 多处理器调度**
 
@@ -119,7 +121,9 @@ xv6 的每个 CPU 都在 `scheduler()` 里循环。它从 `proc[0]` 开始扫描
 
 xv6 还有一个特殊约束：**没有处理器间中断（IPI）**。空闲 CPU 执行 `wfi` 睡下后，只有它自己的下一个时钟中断（最多 1 tick，约 100 ms）才能把它唤醒。如果新进程被放进一个已经睡下的 CPU 的队列，它就要等将近 1 tick，除非别的 CPU 来偷。本实验用**空闲轮询**缓解这个问题：空闲 CPU 先轮询一小段时间再睡。这与 Linux 虚拟机中 haltpoll 的思路相同。
 
-> 【图 2】全局队列与每 CPU 队列对比图。左边画 3 个 CPU 指向同一个全局多级队列（一把锁）；右边画每个 CPU 各有一套多级队列和一把锁，用虚线箭头表示"空闲 CPU 从受害者 CPU 偷取最高层的队尾进程"。
+![图 2  全局就绪队列与每 CPU 就绪队列](figures/fig2-queues.png)
+
+*图 2  全局就绪队列与每 CPU 就绪队列*
 
 **④ 锁与死锁**
 
@@ -150,7 +154,9 @@ xv6 还有一个特殊约束：**没有处理器间中断（IPI）**。空闲 CP
 | `should_preempt(cur, newp)` | `newp` 刚就绪，问是否应抢占正在运行的 `cur` | `newp->lock` |
 | `periodic(now)` | CPU0 每 tick 一次（boost） | 无 |
 
-> 【图 3】框架结构图。上层画 5 个策略文件（`orig`/`rr`/`prio`/`mlfq`/`percpu`），中间是 `struct sched_policy` 回调表，下层是 `sched_core.c`。从 xv6 原有代码引出钩子：`fork` → `enqueue(NEW)`，`wakeup`/`kill` → `enqueue(WAKEUP)`，时钟中断 → `tick`，`scheduler()` → `pick_next`/`steal`/`idle`。右侧画观测接口（`getpinfo`、`getschedstat`、`schedtrace`、`getschedparams`）指向用户态测试程序。
+![图 3  调度框架与策略的结构](figures/fig3-framework.png)
+
+*图 3  调度框架与策略的结构*
 
 调度主循环（`kernel/sched_core.c`）：
 
@@ -485,9 +491,13 @@ MLFQ 规则的测试（`mlfqtest`，单核）：
 
 > 【截图 9】单核下 MLFQ 与 RR 的对比。分别在 `make qemu SCHED=rr CPUS=1` 和 `make qemu SCHED=percpu CPUS=1` 下运行 `schedviz mixed`，上下并排截图。RR 的时间线是 `AACCAACC…`，最后一段 `......` 是两个计算进程跑完后只剩 I/O 进程、CPU 空转；进程表中 I/O 进程（`io` 行）的 `wait` 约 15 tick。percpu 的时间线没有空转，I/O 进程的 `wait` 只有 0.4–1.4 tick，总时长从约 25 tick 缩短到约 19 tick。
 
-> 【图 4】柱状图：`CPUS=3`、`cpu` 负载下 4 个策略的"迁移次数"（42/23/15/2），并在旁边画"平均等待"（6.3/6.9/6.0/4.7）。
+![图 4  3 核计算负载下各策略的迁移次数与平均等待](figures/fig4-migrations.png)
 
-> 【图 5】柱状图：`percpu` 关掉偷取、亲和性、轮询后的变化。三组柱分别是 `cpu` 负载的总耗时（17.3 → 20.5）、`io` 负载的迁移次数（13 → 26）、`mixed` 负载的总耗时（10.5 → 12.8），每组两根柱（默认 / 关闭）。
+*图 4  3 核计算负载下各策略的迁移次数与平均等待*
+
+![图 5  percpu 分别关掉偷取、亲和性、空闲轮询的影响](figures/fig5-ablation.png)
+
+*图 5  percpu 分别关掉偷取、亲和性、空闲轮询的影响*
 
 结论：
 
@@ -523,7 +533,9 @@ MLFQ 规则的测试（`mlfqtest`，单核）：
 - **试过但无效**：改偷队头（无改善）；唤醒时若上次的 CPU 空闲就放到唤醒者的 CPU（4/5）；上次的 CPU 有更高层进程时改放最空闲的 CPU（1/6，更糟）。
 - **解决**：增加空闲轮询，让刚空闲的 CPU 先轮询 0.1 tick 再睡。之后 `reparent2` 单独跑 6/6、完整 `usertests` 连续通过。为此新增了回归测试 `smp_idle_poll`：有轮询时被唤醒的进程平均约 20 µs 就开始运行，没有轮询时要 3.5–5.5 ms。
 
-> 【图 6】问题 2 的时间线示意（可以用 `schedviz` 的时间线截图代替）。画 3 个 CPU 的时间轴：CPU0 一直空闲（`.`）；CPU1、CPU2 在运行 usertests 的子进程；init 被唤醒后排在 CPU1 的队列里，直到 CPU1 进入调度循环才被偷走运行。对比加了轮询之后：CPU0 在空闲后的 0.1 tick 内就把 init 接走。
+![图 6  reparent2 问题：修复前后的调度时间线（示意）](figures/fig6-reparent2.png)
+
+*图 6  reparent2 问题：修复前后的调度时间线（示意）*
 
 **问题 3：MLFQ 的 boost 让整个内核挂死**（全局 MLFQ 阶段发现，`percpu` 沿用了修复）
 
