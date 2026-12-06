@@ -12,8 +12,9 @@
 #     replaced by the stubs in tools/skeleton/kernel/: interface, spec
 #     comments, TODOs; they compile, and panic when used;
 #   - the reference design documents removed (doc/policies.md,
-#     doc/lab10-task2.md, doc/PLAN.md, doc/compare.md: the comparison
-#     is part of the students' report) and links to them dropped;
+#     doc/lab10-task2.md, doc/PLAN.md, doc/compare.md and our report
+#     draft doc/report-task2.md: the comparison is part of the
+#     students' report) and links to them dropped;
 #   - README.md replaced by tools/skeleton/README.md;
 #   - this script, tools/skeleton/ and tools/validation/ (a second
 #     implementation of the policies) removed.
@@ -33,9 +34,10 @@ SKEL = os.path.join(ROOT, "tools", "skeleton")
 
 STUBS = ["sched_rr.c", "sched_prio.c", "sched_mlfq.c", "sched_percpu.c"]
 REMOVE = ["doc/policies.md", "doc/lab10-task2.md", "doc/PLAN.md",
-          "doc/compare.md",
+          "doc/compare.md", "doc/report-task2.md",
           "tools/mkskeleton", "tools/skeleton", "tools/validation"]
-REMOVED_DOCS = ["policies.md", "lab10-task2.md", "PLAN.md", "compare.md"]
+REMOVED_DOCS = ["policies.md", "lab10-task2.md", "PLAN.md", "compare.md",
+                "report-task2.md"]
 POLICIES = ["orig", "rr", "prio", "mlfq", "percpu"]
 
 # Sentences of the remaining documents that point into the removed ones.
