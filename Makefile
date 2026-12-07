@@ -197,6 +197,10 @@ UPROGS=\
 	$U/_prtest\
 	$U/_mlfqtest\
 	$U/_smptest\
+	$U/_trace\
+	$U/_sysinfotest\
+	$U/_sandbox\
+	$U/_sbtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

@@ -124,6 +124,10 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->trace_mask = 0;
+  p->sandbox_mask = 0;
+  p->sandboxed = 0;
+  p->sandbox_path[0] = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -171,6 +175,10 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  p->trace_mask = 0;
+  p->sandbox_mask = 0;
+  p->sandboxed = 0;
+  p->sandbox_path[0] = 0;
   p->state = UNUSED;
 }
 
@@ -282,6 +290,12 @@ kfork(void)
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
 
+  // Child inherits trace and sandbox policy from parent.
+  np->trace_mask = p->trace_mask;
+  np->sandbox_mask = p->sandbox_mask;
+  np->sandboxed = p->sandboxed;
+  safestrcpy(np->sandbox_path, p->sandbox_path, sizeof(np->sandbox_path));
+
   // Cause fork to return 0 in the child.
   np->trapframe->a0 = 0;
 
@@ -306,6 +320,22 @@ kfork(void)
   release(&np->lock);
 
   return pid;
+}
+
+// Count the number of active (non-UNUSED) processes.
+uint64
+nproc(void)
+{
+  uint64 count = 0;
+  struct proc *p;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED)
+      count++;
+    release(&p->lock);
+  }
+  return count;
 }
 
 // Pass p's abandoned children to init.

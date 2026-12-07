@@ -107,6 +107,10 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  uint64 trace_mask;           // Syscall bitmask for trace()
+  uint64 sandbox_mask;         // Syscall bitmask blocked by sandbox
+  int sandboxed;               // Non-zero once interpose() confined proc
+  char sandbox_path[MAXPATH];  // Whitelisted path ("-" means none)
 
   // p->lock must be held when using these:
   struct sched_entity se; // scheduling policy fields (sched.h)

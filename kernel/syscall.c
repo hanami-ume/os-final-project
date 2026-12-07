@@ -110,6 +110,9 @@ extern uint64 sys_schedtrace(void);
 extern uint64 sys_schedtrace_ctl(void);
 extern uint64 sys_setpriority(void);
 extern uint64 sys_getpriority(void);
+extern uint64 sys_trace(void);
+extern uint64 sys_sysinfo(void);
+extern uint64 sys_interpose(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -144,8 +147,90 @@ static uint64 (*syscalls[])(void) = {
   [SYS_schedtrace_ctl] = sys_schedtrace_ctl,
   [SYS_setpriority] = sys_setpriority,
   [SYS_getpriority] = sys_getpriority,
+  [SYS_trace]       = sys_trace,
+  [SYS_sysinfo]     = sys_sysinfo,
+  [SYS_interpose]   = sys_interpose,
   // clang-format on
 };
+
+static char *syscall_names[] = {
+  // clang-format off
+  [SYS_fork]           = "fork",
+  [SYS_exit]           = "exit",
+  [SYS_wait]           = "wait",
+  [SYS_pipe]           = "pipe",
+  [SYS_read]           = "read",
+  [SYS_kill]           = "kill",
+  [SYS_exec]           = "exec",
+  [SYS_fstat]          = "fstat",
+  [SYS_chdir]          = "chdir",
+  [SYS_dup]            = "dup",
+  [SYS_getpid]         = "getpid",
+  [SYS_sbrk]           = "sbrk",
+  [SYS_pause]          = "pause",
+  [SYS_uptime]         = "uptime",
+  [SYS_open]           = "open",
+  [SYS_write]          = "write",
+  [SYS_mknod]          = "mknod",
+  [SYS_unlink]         = "unlink",
+  [SYS_link]           = "link",
+  [SYS_mkdir]          = "mkdir",
+  [SYS_close]          = "close",
+  [SYS_sync]           = "sync",
+  [SYS_getpinfo]       = "getpinfo",
+  [SYS_getschedstat]   = "getschedstat",
+  [SYS_getschedparams] = "getschedparams",
+  [SYS_schedtrace]     = "schedtrace",
+  [SYS_schedtrace_ctl] = "schedtrace_ctl",
+  [SYS_setpriority]    = "setpriority",
+  [SYS_getpriority]    = "getpriority",
+  [SYS_trace]          = "trace",
+  [SYS_sysinfo]        = "sysinfo",
+  [SYS_interpose]      = "interpose",
+  // clang-format on
+};
+
+static int
+is_path_syscall(int num)
+{
+  return num == SYS_open || num == SYS_exec || num == SYS_unlink ||
+         num == SYS_chdir || num == SYS_mkdir || num == SYS_mknod ||
+         num == SYS_link;
+}
+
+static int
+sandbox_has_whitelist(struct proc *p)
+{
+  return p->sandbox_path[0] != '\0' &&
+         strncmp(p->sandbox_path, "-", MAXPATH) != 0;
+}
+
+static const char *
+sandbox_norm_path(const char *s)
+{
+  while (s[0] == '.' && s[1] == '/') {
+    if (s[2] == '\0')
+      return ".";
+    s += 2;
+  }
+  return s;
+}
+
+// Check whether the current process is allowed to invoke path syscall `num`
+// on `path` under its sandbox policy.
+int
+sandbox_path_allowed(int num, const char *path)
+{
+  struct proc *p = myproc();
+
+  if (!p->sandboxed || num < 0 || num >= 64 ||
+      (p->sandbox_mask & (1ULL << num)) == 0)
+    return 1;
+  if (!sandbox_has_whitelist(p))
+    return 0;
+  return strncmp(sandbox_norm_path(path),
+                 sandbox_norm_path(p->sandbox_path), MAXPATH) == 0;
+}
 
 void
 syscall(void)
@@ -155,9 +240,27 @@ syscall(void)
 
   num = p->trapframe->a7;
   if (num > 0 && num < NELEM(syscalls) && syscalls[num]) {
-    // Use num to lookup the system call function for num, call it,
-    // and store its return value in p->trapframe->a0
-    p->trapframe->a0 = syscalls[num]();
+    int blocked = 0;
+    if (p->sandboxed && num < 64 && (p->sandbox_mask & (1ULL << num))) {
+      // Path-taking syscalls with a non-"-" whitelist defer the check until
+      // the kernel reads their path argument(s).
+      if (!is_path_syscall(num) || !sandbox_has_whitelist(p))
+        blocked = 1;
+    }
+    if (blocked) {
+      p->trapframe->a0 = -1;
+    } else {
+      // Use num to lookup the system call function for num, call it,
+      // and store its return value in p->trapframe->a0
+      p->trapframe->a0 = syscalls[num]();
+    }
+    if (num < 64 && (p->trace_mask & (1ULL << num))) {
+      const char *name =
+          (num < NELEM(syscall_names) && syscall_names[num])
+              ? syscall_names[num]
+              : "unknown";
+      printk("%d: syscall %s -> %ld\n", p->pid, name, p->trapframe->a0);
+    }
   } else {
     printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
     p->trapframe->a0 = -1;

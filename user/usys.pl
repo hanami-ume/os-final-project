@@ -50,3 +50,6 @@ entry("schedtrace");
 entry("schedtrace_ctl");
 entry("setpriority");
 entry("getpriority");
+entry("trace");
+entry("sysinfo");
+entry("interpose");

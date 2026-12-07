@@ -30,3 +30,8 @@
 #define SYS_schedtrace_ctl 27
 #define SYS_setpriority    28
 #define SYS_getpriority    29
+
+// syscall lab (trace, sysinfo, sandbox)
+#define SYS_trace          30
+#define SYS_sysinfo        31
+#define SYS_interpose      32

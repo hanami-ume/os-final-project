@@ -15,6 +15,7 @@
 #include "sleeplock.h"
 #include "file.h"
 #include "fcntl.h"
+#include "syscall.h"
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -128,6 +129,9 @@ sys_link(void)
 
   if (argstr(0, old, MAXPATH) < 0 || argstr(1, new, MAXPATH) < 0)
     return -1;
+  if (!sandbox_path_allowed(SYS_link, old) ||
+      !sandbox_path_allowed(SYS_link, new))
+    return -1;
 
   begin_op();
   if ((ip = namei(old)) == 0) {
@@ -207,6 +211,8 @@ sys_unlink(void)
   uint off;
 
   if (argstr(0, path, MAXPATH) < 0)
+    return -1;
+  if (!sandbox_path_allowed(SYS_unlink, path))
     return -1;
 
   begin_op();
@@ -337,6 +343,8 @@ sys_open(void)
   argint(1, &omode);
   if ((n = argstr(0, path, MAXPATH)) < 0)
     return -1;
+  if (!sandbox_path_allowed(SYS_open, path))
+    return -1;
 
   begin_op();
 
@@ -400,8 +408,12 @@ sys_mkdir(void)
   char path[MAXPATH];
   struct inode *ip;
 
+  if (argstr(0, path, MAXPATH) < 0)
+    return -1;
+  if (!sandbox_path_allowed(SYS_mkdir, path))
+    return -1;
   begin_op();
-  if (argstr(0, path, MAXPATH) < 0 || (ip = create(path, T_DIR, 0, 0)) == 0) {
+  if ((ip = create(path, T_DIR, 0, 0)) == 0) {
     end_op();
     return -1;
   }
@@ -417,11 +429,14 @@ sys_mknod(void)
   char path[MAXPATH];
   int major, minor;
 
-  begin_op();
   argint(1, &major);
   argint(2, &minor);
-  if ((argstr(0, path, MAXPATH)) < 0 ||
-      (ip = create(path, T_DEVICE, major, minor)) == 0) {
+  if (argstr(0, path, MAXPATH) < 0)
+    return -1;
+  if (!sandbox_path_allowed(SYS_mknod, path))
+    return -1;
+  begin_op();
+  if ((ip = create(path, T_DEVICE, major, minor)) == 0) {
     end_op();
     return -1;
   }
@@ -437,8 +452,12 @@ sys_chdir(void)
   struct inode *ip;
   struct proc *p = myproc();
 
+  if (argstr(0, path, MAXPATH) < 0)
+    return -1;
+  if (!sandbox_path_allowed(SYS_chdir, path))
+    return -1;
   begin_op();
-  if (argstr(0, path, MAXPATH) < 0 || (ip = namei(path)) == 0) {
+  if ((ip = namei(path)) == 0) {
     end_op();
     return -1;
   }
@@ -466,6 +485,8 @@ sys_exec(void)
   if (argstr(0, path, MAXPATH) < 0) {
     return -1;
   }
+  if (!sandbox_path_allowed(SYS_exec, path))
+    return -1;
   memset(argv, 0, sizeof(argv));
   for (i = 0;; i++) {
     if (i >= NELEM(argv)) {
