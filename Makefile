@@ -173,6 +173,27 @@ mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 # http://www.gnu.org/software/make/manual/html_node/Chained-Rules.html
 .PRECIOUS: %.o
 
+# Integrated lab tools & test programs (Task 1)
+LAB_TEST_PROGS=\
+	$U/_trace\
+	$U/_sysinfotest\
+	$U/_sandbox\
+	$U/_sbtest\
+	$U/_bttest\
+	$U/_alarmtest\
+	$U/_alarmextra\
+	$U/_pgtbltest\
+	$U/_pgtblextra\
+	$U/_kalloctest\
+	$U/_stats\
+	$U/_cowtest\
+	$U/_cowextra\
+	$U/_rwlktest\
+	$U/_itablerwtest\
+	$U/_bigfile\
+	$U/_symlinktest\
+	$U/_lab9test
+
 UPROGS=\
 	$U/_cat\
 	$U/_echo\
@@ -201,24 +222,7 @@ UPROGS=\
 	$U/_prtest\
 	$U/_mlfqtest\
 	$U/_smptest\
-	$U/_trace\
-	$U/_sysinfotest\
-	$U/_sandbox\
-	$U/_sbtest\
-	$U/_bttest\
-	$U/_alarmtest\
-	$U/_alarmextra\
-	$U/_pgtbltest\
-	$U/_pgtblextra\
-	$U/_kalloctest\
-	$U/_stats\
-	$U/_cowtest\
-	$U/_cowextra\
-	$U/_rwlktest\
-	$U/_itablerwtest\
-	$U/_bigfile\
-	$U/_symlinktest\
-	$U/_lab9test\
+	$(LAB_TEST_PROGS)
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
