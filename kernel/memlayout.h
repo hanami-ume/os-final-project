@@ -58,6 +58,15 @@
 //   fixed-size stack
 //   expandable heap
 //   ...
+//   USYSCALL (shared read-only page for ugetpid)
 //   TRAPFRAME (p->trapframe, used by the trampoline)
 //   TRAMPOLINE (the same page as in the kernel)
 #define TRAPFRAME (TRAMPOLINE - PGSIZE)
+#define USYSCALL  (TRAPFRAME - PGSIZE)
+#define UTOP      (USYSCALL)
+
+#ifndef __ASSEMBLER__
+struct usyscall {
+  int pid; // Process ID
+};
+#endif

@@ -103,6 +103,7 @@ struct proc {
   uint64 sz;                   // Size of process memory (bytes)
   pagetable_t pagetable;       // User page table
   struct trapframe *trapframe;  // data page for trampoline.S
+  struct usyscall *usyscall;    // shared read-only page for ugetpid()
   struct context context;       // swtch() here to run process
   int alarm_interval;           // 0 disables future delivery
   int alarm_ticks;              // user timer ticks since last delivery/reset

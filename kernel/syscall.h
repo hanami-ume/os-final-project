@@ -39,3 +39,9 @@
 // traps lab (alarm)
 #define SYS_sigalarm       33
 #define SYS_sigreturn      34
+
+// pgtbl lab (vmprint, pgaccess, test helpers)
+#define SYS_vmprint        35
+#define SYS_pgaccess       36
+#define SYS_pgpte          37
+#define SYS_ksupernpte     38

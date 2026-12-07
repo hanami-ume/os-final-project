@@ -52,14 +52,72 @@ kvmmake(void)
   return kpgtbl;
 }
 
+// Map aligned 2 MiB regions at L1 when CONFIG_SUPERPAGE is enabled;
+// fall back to 4 KiB pages for unaligned edges.
+#ifdef CONFIG_SUPERPAGE
+static pte_t *
+walk_super(pagetable_t pagetable, uint64 va, int alloc)
+{
+  if (va >= MAXVA)
+    panic("walk_super");
+  pte_t *top = &pagetable[PX(2, va)];
+  if ((*top & PTE_V) == 0) {
+    if (!alloc)
+      return 0;
+    pagetable_t l1 = (pagetable_t)kalloc();
+    if (l1 == 0)
+      return 0;
+    memset(l1, 0, PGSIZE);
+    *top = PA2PTE(l1) | PTE_V;
+  }
+  if (PTE_LEAF(*top))
+    panic("walk_super: L2 leaf");
+  pagetable_t l1 = (pagetable_t)PTE2PA(*top);
+  return &l1[PX(1, va)];
+}
+
+static int
+mappages_super(pagetable_t pagetable, uint64 va, uint64 sz, uint64 pa,
+               int perm)
+{
+  if (sz == 0 || (va | pa | sz) % PGSIZE != 0)
+    panic("mappages_super: alignment");
+  while (sz > 0) {
+    if (va % SUPERPGSIZE == 0 && pa % SUPERPGSIZE == 0 && sz >= SUPERPGSIZE) {
+      pte_t *pte = walk_super(pagetable, va, 1);
+      if (pte == 0)
+        return -1;
+      if (*pte & PTE_V)
+        panic("mappages_super: remap");
+      *pte = PA2PTE(pa) | perm | PTE_V;
+      va += SUPERPGSIZE;
+      pa += SUPERPGSIZE;
+      sz -= SUPERPGSIZE;
+    } else {
+      if (mappages(pagetable, va, PGSIZE, pa, perm) != 0)
+        return -1;
+      va += PGSIZE;
+      pa += PGSIZE;
+      sz -= PGSIZE;
+    }
+  }
+  return 0;
+}
+#endif
+
 // add a mapping to the kernel page table.
 // only used when booting.
 // does not flush TLB or enable paging.
 void
 kvmmap(pagetable_t kpgtbl, uint64 va, uint64 pa, uint64 sz, int perm)
 {
+#ifdef CONFIG_SUPERPAGE
+  if (mappages_super(kpgtbl, va, sz, pa, perm) != 0)
+    panic("kvmmap");
+#else
   if (mappages(kpgtbl, va, sz, pa, perm) != 0)
     panic("kvmmap");
+#endif
 }
 
 // Initialize the kernel_pagetable, shared by all CPUs.
@@ -105,6 +163,8 @@ walk(pagetable_t pagetable, uint64 va, int alloc)
     pte_t *pte = &pagetable[PX(level, va)];
     if (*pte & PTE_V) {
       pagetable = (pagetable_t)PTE2PA(*pte);
+      if (PTE_LEAF(*pte))
+        return pte;
     } else {
       if (!alloc || (pagetable = (pde_t *)kalloc()) == 0)
         return 0;
@@ -113,6 +173,35 @@ walk(pagetable_t pagetable, uint64 va, int alloc)
     }
   }
   return &pagetable[PX(0, va)];
+}
+
+static void
+vmprint_level(pagetable_t pagetable, int level, uint64 base)
+{
+  for (int i = 0; i < 512; i++) {
+    pte_t pte = pagetable[i];
+    if ((pte & PTE_V) == 0)
+      continue;
+    uint64 va = base | ((uint64)i << PXSHIFT(level));
+    for (int depth = 2; depth >= level; depth--)
+      printk(" ..");
+    printk("%p: pte %p pa %p", (void *)va, (void *)pte, (void *)PTE2PA(pte));
+    if (PTE_LEAF(pte)) {
+      printk(" %s%s%s%s%s", pte & PTE_R ? "R" : "",
+             pte & PTE_W ? "W" : "", pte & PTE_X ? "X" : "",
+             pte & PTE_U ? "U" : "", level > 0 ? " superpage" : "");
+    }
+    printk("\n");
+    if (level > 0 && !PTE_LEAF(pte))
+      vmprint_level((pagetable_t)PTE2PA(pte), level - 1, va);
+  }
+}
+
+void
+vmprint(pagetable_t pagetable)
+{
+  printk("page table %p\n", pagetable);
+  vmprint_level(pagetable, 2, 0);
 }
 
 // Look up a virtual address, return the physical address,

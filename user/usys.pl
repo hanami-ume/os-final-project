@@ -55,3 +55,7 @@ entry("sysinfo");
 entry("interpose");
 entry("sigalarm");
 entry("sigreturn");
+entry("vmprint");
+entry("pgaccess");
+entry("pgpte");
+entry("ksupernpte");

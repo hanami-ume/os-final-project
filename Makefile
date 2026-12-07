@@ -28,13 +28,15 @@ OBJS = \
   $K/sysfile.o \
   $K/kernelvec.o \
   $K/plic.o \
-  $K/virtio_disk.o
+  $K/virtio_disk.o \
+  $K/stats.o
 
 # Scheduler framework and policies. Every kernel/sched_*.c is compiled;
 # SCHED selects which policy is used (struct sched_policy sched_$(SCHED)).
 OBJS += $(patsubst %.c,%.o,$(wildcard $K/sched_*.c))
 
 SCHED ?= orig
+SUPERPAGE ?= 1
 
 # Policy names are case-insensitive and have short aliases:
 #   make qemu SCHED=RR | PR | MLFQ | MC
@@ -53,7 +55,8 @@ SCHED_PARAMS = TICK_INTERVAL TIMESLICE PRIO_MIN PRIO_MAX PRIO_DEFAULT \
                AGING_INTERVAL PREEMPT MLFQ_LEVELS MLFQ_BOOST MLFQ_SLICE0 \
                PCPU_STEAL PCPU_AFFINITY PCPU_POLL
 SCHED_DEFS = -DSCHED_POLICY=sched_$(SCHED) \
-             $(foreach v,$(SCHED_PARAMS),$(if $($(v)),-D$(v)=$($(v))))
+             $(foreach v,$(SCHED_PARAMS),$(if $($(v)),-D$(v)=$($(v)))) \
+             $(if $(filter 1,$(SUPERPAGE)),-DCONFIG_SUPERPAGE)
 
 # Rebuild the kernel when the scheduler configuration changes.
 SCHED_CONFIG := $(SCHED_DEFS)
@@ -204,6 +207,8 @@ UPROGS=\
 	$U/_bttest\
 	$U/_alarmtest\
 	$U/_alarmextra\
+	$U/_pgtbltest\
+	$U/_pgtblextra\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

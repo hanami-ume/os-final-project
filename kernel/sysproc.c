@@ -58,7 +58,7 @@ sys_sbrk(void)
     // memory, vmfault() will allocate it.
     if (addr + n < addr)
       return -1;
-    if (addr + n > TRAPFRAME)
+    if (addr + n > UTOP)
       return -1;
     myproc()->sz += n;
   }
@@ -187,4 +187,60 @@ sys_sigreturn(void)
   p->alarm_ticks = 0;
   // syscall() assigns our return value to p->trapframe->a0 after we return.
   return p->trapframe->a0;
+}
+
+uint64
+sys_vmprint(void)
+{
+  vmprint(myproc()->pagetable);
+  return 0;
+}
+
+uint64
+sys_pgaccess(void)
+{
+  enum { MAX_ACCESS_PAGES = 256 };
+  uchar bits[MAX_ACCESS_PAGES / 8];
+  pte_t *entries[MAX_ACCESS_PAGES];
+  uint64 start, out;
+  int npages;
+  struct proc *p = myproc();
+
+  argaddr(0, &start);
+  argint(1, &npages);
+  argaddr(2, &out);
+  if (npages < 0 || npages > MAX_ACCESS_PAGES || start >= MAXVA)
+    return -1;
+  if (npages == 0)
+    return 0;
+  start = PGROUNDDOWN(start);
+  if ((uint64)npages > (MAXVA - start) / PGSIZE)
+    return -1;
+  int nbytes = (npages + 7) / 8;
+  if (out >= MAXVA || (uint64)nbytes > MAXVA - out)
+    return -1;
+
+  // Validate every output page first: copyout alone could lazily allocate it.
+  for (uint64 va = PGROUNDDOWN(out); va < out + nbytes; va += PGSIZE) {
+    pte_t *pte = walk(p->pagetable, va, 0);
+    if (pte == 0 ||
+        (*pte & (PTE_V | PTE_U | PTE_W)) != (PTE_V | PTE_U | PTE_W) ||
+        !PTE_LEAF(*pte))
+      return -1;
+  }
+  // Validate the whole scan range before clearing any PTE_A bits.
+  for (int i = 0; i < npages; i++) {
+    entries[i] = walk(p->pagetable, start + (uint64)i * PGSIZE, 0);
+    if (entries[i] == 0 || (*entries[i] & (PTE_V | PTE_U)) != (PTE_V | PTE_U) ||
+        !PTE_LEAF(*entries[i]))
+      return -1;
+  }
+  memset(bits, 0, sizeof(bits));
+  for (int i = 0; i < npages; i++) {
+    if (*entries[i] & PTE_A)
+      bits[i / 8] |= 1U << (i % 8);
+    *entries[i] &= ~PTE_A;
+  }
+  sfence_vma();
+  return copyout(p->pagetable, p->sz, out, (char *)bits, nbytes);
 }
