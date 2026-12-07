@@ -17,6 +17,8 @@ sys.stdout.reconfigure(line_buffering=True)
 parser = argparse.ArgumentParser()
 parser.add_argument('testrex', help="test name or regular expression")
 parser.add_argument("-q", action='store_true', help="usertests quick")
+parser.add_argument("--test-timeout", type=int, default=1800,
+                    help="seconds allowed for one usertests test (default 1800)")
 args = parser.parse_args()
 
 class QEMU(object):
@@ -116,14 +118,33 @@ class QEMU(object):
                 print(line)
         self.reported = end
 
-    def monitor(self, *regexps, progress="", timeout):
+    # Wait for a line matching one of regexps. timeout bounds the whole
+    # run; test_timeout, if given, bounds each usertests test: the clock
+    # restarts whenever a new "test <name>: " appears. (With double-
+    # indirect blocks, MAXFILE is 65803 blocks and FSSIZE 200000, so a
+    # few tests such as writebig and diskfull take minutes each, and a
+    # single overall limit would have to be either too short for them or
+    # too long to catch a hang early.)
+    def monitor(self, *regexps, progress="", timeout, test_timeout=None):
         deadline = time.time() + timeout
+        ntests = -1
+        test_deadline = None
         while True:
             time.sleep(1)
             timeleft = deadline - time.time()
             if timeleft < 0:
+                print("FAIL: overall timeout of %ds" % timeout)
                 self.error(*regexps)
             self.read()
+            if test_timeout:
+                started = re.findall(r"^test (\S+): ", self.output, re.M)
+                if len(started) != ntests:
+                    ntests = len(started)
+                    test_deadline = time.time() + test_timeout
+                elif time.time() > test_deadline:
+                    print("FAIL: test %s ran longer than %ds" %
+                          (started[-1] if started else "?", test_timeout))
+                    self.error(*regexps)
             if progress:
                 self.progress(progress)
             if self.match(*regexps, exit=False):
@@ -199,16 +220,20 @@ def test_crash():
     test_dorphan()
 
 def test_usertests(test=""):
-    timeout = 600
+    # Per-test limit (--test-timeout, default 1800s): writebig, diskfull and
+    # the like take minutes on the 200000-block file system. The overall
+    # limits only catch runaway runs.
+    timeout = 3 * 3600
     opt = ""
     if args.q:
         opt = " -q"
-        timeout = 300
+        timeout = 3600
     elif test != "":
         opt += " " + test
     q = QEMU(True)
     q.cmd("usertests" + opt + "\n")
-    q.monitor('^ALL TESTS PASSED', progress='test', timeout=timeout)
+    q.monitor('^ALL TESTS PASSED', progress='test', timeout=timeout,
+              test_timeout=args.test_timeout)
     q.stop()
 
 def main():

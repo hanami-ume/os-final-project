@@ -8,11 +8,15 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-riscv64-linux-gnu qemu-system-riscv clang-format bc
       - run: make fmt && git diff --exit-code
       - run: make kernel/kernel fs.img
-      - run: ./test-xv6.py usertests
+      # Quick usertests only (writebig alone takes minutes with
+      # FSSIZE=200000); the full run (bigdir, manywrites, diskfull, ...) is
+      # done locally, see doc/integrate/NOTES.md section 4.4.
+      - run: ./test-xv6.py -q usertests
       # The log-recovery test crashes QEMU while logstress runs (at a random
       # moment, see test-xv6.py); retry it once in case no attempt hit.
       - run: ./test-xv6.py crash || ./test-xv6.py crash
       - run: ./grade-lab-sched
+      - run: ./grade-lab-integrate
 
   macos:
     runs-on: macos-latest

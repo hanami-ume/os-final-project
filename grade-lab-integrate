@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+#
+# Grade OS Lab 10 task 1 (the integrated OS): build xv6 in several
+# configurations, boot it in QEMU and run the test programs of the earlier
+# labs that were ported into this tree (doc/integrate/).
+#
+#   ./grade-lab-integrate              all quick suites (a few minutes)
+#   ./grade-lab-integrate --slow       also bigfile (65803 blocks, minutes)
+#   ./grade-lab-integrate -v           show QEMU output
+#   ./grade-lab-integrate --list       list suites and tests
+#   ./grade-lab-integrate percpu       only suites whose name matches
+#
+# Upstream usertests (slow with FSSIZE=200000) are run separately:
+#   ./test-xv6.py usertests            (per-test timeout, see test-xv6.py)
+# and the scheduler lab (task 2) by ./grade-lab-sched.
+#
+# The runner (QEMU control, per-test timeouts, reboot after a hang, panic
+# detection) is shared with grade-lab-sched; only the tests differ: each
+# test program prints its own success line, matched by the "ok" regexp.
+
+import argparse, importlib.machinery, importlib.util, os, re, sys
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_grade_sched():
+    path = os.path.join(ROOT, "grade-lab-sched")
+    loader = importlib.machinery.SourceFileLoader("grade_lab_sched", path)
+    spec = importlib.util.spec_from_loader("grade_lab_sched", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+g = load_grade_sched()
+Test, Suite = g.Test, g.Suite
+
+
+def T(name, cmd, ok, fail, timeout=60, points=1):
+    return Test(name, cmd, points=points, timeout=timeout, ok=ok, fail=fail)
+
+
+# Syscall masks for sandbox (bit n blocks syscall n, kernel/syscall.h).
+SYS_fork, SYS_getpid, SYS_open = 1, 11, 15
+
+TESTS = {
+    # syscall lab
+    "trace": T("trace", "trace 32 grep hello README",
+               r"^\d+: syscall read -> \d+", r"^(trace: .*|exec .* failed)$"),
+    "sysinfotest": T("sysinfotest", "sysinfotest",
+                     r"^OK \(freemem=\d+, nproc=\d+\)", r"^(.*failed.*)$"),
+    "sandbox_getpid": T("sandbox_getpid",
+                        "sandbox %d - sbtest getpid" % (1 << SYS_getpid),
+                        r"^sbtest: getpid ret -1", r"^(sbtest: getpid ret \d+)"),
+    "sandbox_fork": T("sandbox_fork",
+                      "sandbox %d - sbtest fork" % (1 << SYS_fork),
+                      r"^sbtest: fork ret -1",
+                      r"^(sbtest: CHILD RAN|sbtest: fork ret \d+)"),
+    "sandbox_escape": T("sandbox_escape",
+                        "sandbox %d - sbtest escape" % (1 << SYS_open),
+                        r"^sbtest: escape confined", r"^(sbtest: escape ESCAPED)"),
+    "sandbox_path": T("sandbox_path",
+                      "sandbox %d README sbtest forkpath" % (1 << SYS_open),
+                      r"^sbtest: forkpath child README ok\r?\n"
+                      r"sbtest: forkpath child cat denied",
+                      r"^(sbtest: forkpath child (README denied|cat ok))"),
+    "sandbox_symlink": T("sandbox_symlink", "sbtest symlink",
+                         r"^sbtest: symlink bypass blocked",
+                         r"^(sbtest: symlink bypass ESCAPED|sbtest: interpose failed)"),
+    "sandbox_highmask": T("sandbox_highmask", "sbtest highmask",
+                          r"^sbtest: highmask symlink -1 sigalarm -1 getpid ok",
+                          # Match only complete wrong values, not a line
+                          # that has only partly arrived.
+                          r"^(sbtest: highmask (symlink 0|symlink -1 sigalarm 0)"
+                          r"|sbtest: highmask .*BROKEN|sbtest: interpose failed)"),
+    # traps lab
+    "bttest": T("bttest", "bttest", r"^test bttest: OK",
+                r"^test bttest: (FAIL.*)$"),
+    "alarmtest": T("alarmtest", "alarmtest", r"^test3 passed",
+                   r"^(test\d:? failed.*)$", timeout=120),
+    "alarmextra": T("alarmextra", "alarmextra", r"^alarmextra ALL PASSED",
+                    r"^(alarmextra FAIL.*)$", timeout=120),
+    # pgtbl lab
+    "pgtbltest": T("pgtbltest", "pgtbltest", r"^pgtbltest: all tests succeeded",
+                   r"^(pgtbltest: .* failed.*)$"),
+    "pgtblextra": T("pgtblextra", "pgtblextra", r"^pgtblextra: ALL TESTS PASSED",
+                    r"^(pgtblextra: FAIL.*)$"),
+    # cow lab
+    "cowtest": T("cowtest", "cowtest", r"^ALL COW TESTS PASSED",
+                 r"^(.*(FAIL|failed|error).*)$", timeout=120),
+    "cowextra": T("cowextra", "cowextra", r"^ALL COW EXTRA TESTS PASSED",
+                  r"^(cowextra: FAIL.*)$"),
+    # lock lab
+    "kalloctest": T("kalloctest", "kalloctest", r"^test4 OK",
+                    r"^(.*FAIL.*)$", timeout=180),
+    "itablerwtest": T("itablerwtest", "itablerwtest", r"^itablerwtest: OK",
+                      r"^(itablerwtest: FAIL.*)$", timeout=120),
+    "rwlktest": T("rwlktest", "rwlktest", r"^rwlktest: 4/4 CPUs succeeded",
+                  r"^(rwlktest: [0-3]/4 CPUs succeeded|rwlktest: requires.*)$",
+                  timeout=120),
+    # fs lab
+    "symlinktest": T("symlinktest", "symlinktest",
+                     r"^test concurrent symlinks: ok",
+                     r"^(FAIL.*|test .*: failed)$", timeout=120),
+    "lab9test": T("lab9test", "lab9test", r"^lab9test: ALL TESTS PASSED",
+                  r"^(lab9test: FAIL.*)$", timeout=120),
+    "bigfile": T("bigfile", "bigfile", r"^bigfile done; ok",
+                 r"^(bigfile: .*)$", timeout=1200),
+}
+
+
+def suite(name, policy, cpus, names, make=None):
+    return Suite(name, policy, cpus, "sbtest", [TESTS[n] for n in names], make)
+
+
+ALL = ["trace", "sysinfotest", "sandbox_getpid", "sandbox_fork",
+       "sandbox_escape", "sandbox_path", "sandbox_symlink", "sandbox_highmask",
+       "bttest", "alarmtest", "alarmextra", "pgtbltest", "pgtblextra",
+       "cowtest", "cowextra", "kalloctest", "itablerwtest", "symlinktest",
+       "lab9test"]
+# The ones most likely to break under per-cpu scheduling and stealing.
+CONCURRENT = ["sysinfotest", "alarmtest", "cowtest", "kalloctest",
+              "itablerwtest", "symlinktest", "sandbox_fork"]
+
+SUITES = [
+    suite("task1-orig-cpu3", "orig", 3, ALL),
+    suite("task1-percpu-cpu3", "percpu", 3, CONCURRENT),
+    # Global-queue policy: cpupin() relies on the framework hand-back in
+    # scheduler() (kernel/sched_core.c).
+    suite("task1-rr-cpu3", "rr", 3, ["kalloctest", "cowtest"]),
+    # rwlktest needs 4 cpus that spin in the kernel at the same time.
+    suite("task1-orig-cpu4", "orig", 4, ["rwlktest"]),
+    suite("task1-percpu-cpu4", "percpu", 4, ["rwlktest"]),
+    # SUPERPAGE=0: the kernel is mapped with 4 KiB pages, so ksuper_test
+    # must notice that there are no superpages (the switch really works).
+    Suite("task1-nosuperpage", "orig", 3, "pgtbltest",
+          [T("nosuperpage", "pgtbltest",
+             r"^pgtbltest: ksuper_test failed: not enough of super ptes",
+             r"^(pgtbltest: all tests succeeded)")],
+          {"SUPERPAGE": "0"}),
+    # PANICTEST=1: panic() prints a backtrace.
+    Suite("task1-panic", "orig", 3, "bttest",
+          [T("panic_backtrace", "bttest panic",
+             r"^panic: bttest: deliberate panic.*\r?\nbacktrace:\r?\n0x",
+             r"^(bttest: panic test disabled.*)$")],
+          {"PANICTEST": "1"}),
+]
+# In these suites a panic is the expected outcome: the runner must not stop
+# at the "panic:" line but wait for the backtrace after it.
+EXPECT_PANIC = {"task1-panic"}
+SLOW = [suite("task1-slow-orig-cpu3", "orig", 3, ["bigfile"])]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--slow", action="store_true", help="also run bigfile")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("suite", nargs="?", help="regexp on suite names")
+    args = ap.parse_args()
+
+    suites = SUITES + (SLOW if args.slow else [])
+    if args.suite:
+        suites = [s for s in suites if re.search(args.suite, s.name)]
+
+    if args.list:
+        for s in suites:
+            print("%s (%s): %s" % (s.name, " ".join(s.make_args()),
+                                   " ".join(t.name for t in s.tests)))
+        print("total %d tests" % sum(len(s.tests) for s in suites))
+        return
+
+    score = [0, 0]
+
+    def report(t, ok, detail, secs):
+        score[1] += t.points
+        if ok:
+            score[0] += t.points
+            print("  %-18s OK    (%.1fs)" % (t.name, secs))
+        else:
+            print("  %-18s FAIL  (%.1fs) %s" % (t.name, secs, detail))
+        sys.stdout.flush()
+
+    try:
+        for s in suites:
+            print("== %s (%s) ==" % (s.name, " ".join(s.make_args())))
+            sys.stdout.flush()
+            saved = g.PANIC
+            if s.name in EXPECT_PANIC:
+                g.PANIC = r"(?!)"  # never matches
+            try:
+                g.run_suite(s, args.verbose, report)
+            finally:
+                g.PANIC = saved
+    finally:
+        # Leave a default build behind (PANICTEST=1 must not linger).
+        g.build(Suite("default", "orig", 3, "sh", []))
+
+    print("Score: %d/%d" % tuple(score))
+    sys.exit(0 if score[0] == score[1] else 1)
+
+
+if __name__ == "__main__":
+    main()
