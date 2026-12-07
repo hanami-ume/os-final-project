@@ -34,8 +34,8 @@ orig_pick_next(int cpu)
     int runnable;
 
     acquire(&p->lock);
-    runnable = (p->state == RUNNABLE &&
-                (!p->pincpu || p->pincpu == &cpus[cpu]));
+    runnable =
+      (p->state == RUNNABLE && (!p->pincpu || p->pincpu == &cpus[cpu]));
     release(&p->lock);
     if (runnable) {
       cursor[cpu] = (i + 1) % NPROC;

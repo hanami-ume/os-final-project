@@ -350,8 +350,9 @@ create(char *path, short type, short major, short minor)
   // Follow symbolic links in parent directory components.
   if ((dp = nameiparent_follow(path, name, resolved, sizeof(resolved))) == 0)
     return 0;
-  int sysno = (type == T_DIR) ? SYS_mkdir :
-              (type == T_DEVICE) ? SYS_mknod : SYS_open;
+  int sysno = (type == T_DIR)      ? SYS_mkdir
+              : (type == T_DEVICE) ? SYS_mknod
+                                   : SYS_open;
   if (resolved[0] == '\0' || !sandbox_path_allowed(sysno, resolved)) {
     iput(dp);
     return 0;

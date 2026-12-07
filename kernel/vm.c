@@ -80,8 +80,7 @@ walk_super(pagetable_t pagetable, uint64 va, int alloc)
 }
 
 static int
-mappages_super(pagetable_t pagetable, uint64 va, uint64 sz, uint64 pa,
-               int perm)
+mappages_super(pagetable_t pagetable, uint64 va, uint64 sz, uint64 pa, int perm)
 {
   if (sz == 0 || (va | pa | sz) % PGSIZE != 0)
     panic("mappages_super: alignment");
@@ -190,9 +189,9 @@ vmprint_level(pagetable_t pagetable, int level, uint64 base)
       printk(" ..");
     printk("%p: pte %p pa %p", (void *)va, (void *)pte, (void *)PTE2PA(pte));
     if (PTE_LEAF(pte)) {
-      printk(" %s%s%s%s%s", pte & PTE_R ? "R" : "",
-             pte & PTE_W ? "W" : "", pte & PTE_X ? "X" : "",
-             pte & PTE_U ? "U" : "", level > 0 ? " superpage" : "");
+      printk(" %s%s%s%s%s", pte & PTE_R ? "R" : "", pte & PTE_W ? "W" : "",
+             pte & PTE_X ? "X" : "", pte & PTE_U ? "U" : "",
+             level > 0 ? " superpage" : "");
     }
     printk("\n");
     if (level > 0 && !PTE_LEAF(pte))

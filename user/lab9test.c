@@ -49,8 +49,7 @@ paths(void)
 
   check(link("chain", "hard") == 0, "hard link to symlink");
   fd = open("hard", O_RDONLY | O_NOFOLLOW);
-  check(fd >= 0 && fstat(fd, &st) == 0 && st.type == T_SYMLINK &&
-            st.nlink == 2,
+  check(fd >= 0 && fstat(fd, &st) == 0 && st.type == T_SYMLINK && st.nlink == 2,
         "O_NOFOLLOW and hard-link inode");
   close(fd);
   check(unlink("chain") == 0, "unlink link only");
@@ -97,9 +96,9 @@ paths(void)
   content("sub/created");
 
   check(unlink("sub/created") == 0 && unlink("dirlink") == 0 &&
-            unlink("s") == 0 && unlink("self") == 0 &&
-            unlink("dangling") == 0 && unlink("sub/rel") == 0 &&
-            unlink("sub") == 0 && unlink("abcdefghijklmn") == 0,
+          unlink("s") == 0 && unlink("self") == 0 && unlink("dangling") == 0 &&
+          unlink("sub/rel") == 0 && unlink("sub") == 0 &&
+          unlink("abcdefghijklmn") == 0,
         "path cleanup");
   check(chdir("/") == 0 && unlink("lab9tmp") == 0, "directory cleanup");
   printf("lab9test: paths ok\n");

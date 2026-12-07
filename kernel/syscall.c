@@ -255,8 +255,8 @@ sandbox_path_allowed(int num, const char *path)
     return 1;
   if (!sandbox_has_whitelist(p))
     return 0;
-  return strncmp(sandbox_norm_path(path),
-                 sandbox_norm_path(p->sandbox_path), MAXPATH) == 0;
+  return strncmp(sandbox_norm_path(path), sandbox_norm_path(p->sandbox_path),
+                 MAXPATH) == 0;
 }
 
 void
@@ -282,10 +282,9 @@ syscall(void)
       p->trapframe->a0 = syscalls[num]();
     }
     if (num < 64 && (p->trace_mask & (1ULL << num))) {
-      const char *name =
-          (num < NELEM(syscall_names) && syscall_names[num])
-              ? syscall_names[num]
-              : "unknown";
+      const char *name = (num < NELEM(syscall_names) && syscall_names[num])
+                           ? syscall_names[num]
+                           : "unknown";
       printk("%d: syscall %s -> %ld\n", p->pid, name, p->trapframe->a0);
     }
   } else {

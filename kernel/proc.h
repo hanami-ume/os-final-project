@@ -99,9 +99,9 @@ struct proc {
   struct proc *parent; // Parent process
 
   // these are private to the process, so p->lock need not be held.
-  uint64 kstack;               // Virtual address of kernel stack
-  uint64 sz;                   // Size of process memory (bytes)
-  pagetable_t pagetable;       // User page table
+  uint64 kstack;                // Virtual address of kernel stack
+  uint64 sz;                    // Size of process memory (bytes)
+  pagetable_t pagetable;        // User page table
   struct trapframe *trapframe;  // data page for trampoline.S
   struct usyscall *usyscall;    // shared read-only page for ugetpid()
   struct context context;       // swtch() here to run process
@@ -111,13 +111,13 @@ struct proc {
   int alarm_active;             // 1 while handling an unfinished alarm
   struct trapframe alarm_saved; // kernel-owned backup of interrupted state
   struct file *ofile[NOFILE];   // Open files
-  struct inode *cwd;           // Current directory
-  char name[16];               // Process name (debugging)
-  uint64 trace_mask;           // Syscall bitmask for trace()
-  uint64 sandbox_mask;         // Syscall bitmask blocked by sandbox
-  int sandboxed;               // Non-zero once interpose() confined proc
-  char sandbox_path[MAXPATH];  // Whitelisted path ("-" means none)
-  struct cpu *pincpu;          // If non-zero, pinned CPU for cpupin()
+  struct inode *cwd;            // Current directory
+  char name[16];                // Process name (debugging)
+  uint64 trace_mask;            // Syscall bitmask for trace()
+  uint64 sandbox_mask;          // Syscall bitmask blocked by sandbox
+  int sandboxed;                // Non-zero once interpose() confined proc
+  char sandbox_path[MAXPATH];   // Whitelisted path ("-" means none)
+  struct cpu *pincpu;           // If non-zero, pinned CPU for cpupin()
 
   // p->lock must be held when using these:
   struct sched_entity se; // scheduling policy fields (sched.h)

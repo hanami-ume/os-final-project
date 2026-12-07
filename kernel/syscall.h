@@ -32,23 +32,23 @@
 #define SYS_getpriority    29
 
 // syscall lab (trace, sysinfo, sandbox)
-#define SYS_trace          30
-#define SYS_sysinfo        31
-#define SYS_interpose      32
+#define SYS_trace     30
+#define SYS_sysinfo   31
+#define SYS_interpose 32
 
 // traps lab (alarm)
-#define SYS_sigalarm       33
-#define SYS_sigreturn      34
+#define SYS_sigalarm  33
+#define SYS_sigreturn 34
 
 // pgtbl lab (vmprint, pgaccess, test helpers)
-#define SYS_vmprint        35
-#define SYS_pgaccess       36
-#define SYS_pgpte          37
-#define SYS_ksupernpte     38
+#define SYS_vmprint    35
+#define SYS_pgaccess   36
+#define SYS_pgpte      37
+#define SYS_ksupernpte 38
 
 // lock lab
-#define SYS_cpupin         39
-#define SYS_rwlktest       40
+#define SYS_cpupin   39
+#define SYS_rwlktest 40
 
 // fs lab (symlink)
-#define SYS_symlink        41
+#define SYS_symlink 41

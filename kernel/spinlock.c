@@ -537,7 +537,7 @@ sys_rwlktest(void)
 
   for (int i = 0; i < 10; i++) {
     rwspinlock_test_step(
-        ++step, "prepare read_acquire for multiple writer priority test");
+      ++step, "prepare read_acquire for multiple writer priority test");
 
     static uint writer_count;
     if (id == 3) {
@@ -560,7 +560,7 @@ sys_rwlktest(void)
       read_acquire(&l);
       if (writer_count == 0) {
         printk(
-            "rwspinlock_test: reader sneaked ahead of both waiting writers\n");
+          "rwspinlock_test: reader sneaked ahead of both waiting writers\n");
         r = -1;
       }
       delay();
@@ -581,7 +581,7 @@ sys_rwlktest(void)
       read_acquire(&l);
       if (writer_count != 2) {
         printk(
-            "rwspinlock_test: reader sneaked ahead of second waiting writer\n");
+          "rwspinlock_test: reader sneaked ahead of second waiting writer\n");
         r = -1;
       }
       read_release(&l);
