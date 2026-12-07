@@ -295,8 +295,13 @@ percpu_steal(int thief, int *victim)
   // Hold only the victim's lock, and check again.
   struct runqueue *rq = &rqs[v];
   rq_lock(&rq->lock);
-  int k = best_level(rq->nonempty);
-  if (k < NLEVEL) {
+  // Take the tail of the highest non-empty level, skipping processes
+  // pinned with cpupin() (they must stay on their cpu); if a whole level
+  // is pinned, try the next one. pincpu is only written by the process
+  // itself before it is queued, so reading it under the queue lock is safe.
+  for (int k = best_level(rq->nonempty); k < NLEVEL && !p; k++) {
+    if (!(rq->nonempty & (1u << k)))
+      continue;
     struct proc *cand = rq->tail[k];
     while (cand && cand->pincpu)
       cand = cand->se.rq_prev;

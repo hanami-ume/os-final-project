@@ -232,6 +232,7 @@ scheduler(void)
   struct cpu *c = mycpu();
   int id = cpuid();
   int stolen, victim;
+  int bounced = 0; // consecutive picks handed back because of cpupin()
 
   c->proc = 0;
   for (;;) {
@@ -264,6 +265,25 @@ scheduler(void)
       release(&p->lock);
       continue;
     }
+
+    // cpupin() (task 1, kalloctest/rwlktest): a process pinned to another
+    // cpu must not run here. orig and percpu already honor p->pincpu when
+    // they pick; for the global-queue policies (rr, prio, mlfq) the
+    // framework hands the process back to the policy, so that the pinned
+    // cpu can pick it. It stays RUNNABLE and keeps its rq_since, so its
+    // waiting time is still counted. After NPROC hand-backs in a row
+    // (nothing else runnable here) wait for an interrupt instead of
+    // spinning on the queue lock.
+    if (p->pincpu && p->pincpu != c) {
+      cur_policy->enqueue(p, ENQ_YIELD);
+      release(&p->lock);
+      if (++bounced >= NPROC) {
+        bounced = 0;
+        asm volatile("wfi");
+      }
+      continue;
+    }
+    bounced = 0;
 
     // Switch to chosen process.  It is the process's job
     // to release its lock and then reacquire it

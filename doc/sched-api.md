@@ -155,6 +155,18 @@ trace 是内核中 8192 条的 FIFO，用一把单独的自旋锁保护；满了
 
 策略可以调用 `sched_trace(EV_DEMOTE/EV_BOOST/EV_PRIO/EV_POLICY, p, arg)` 记录自己的事件。
 
+## 4.1 cpupin（任务一整合时加入）
+
+`cpupin(cpu)`（系统调用 39，来自 lock lab 的 `kalloctest`/`rwlktest`）把当前进程固定在 `cpu % ncpu` 号 CPU 上：设置 `p->pincpu` 后 `sched_yield(ENQ_YIELD)`，之后只在那个 CPU 上运行。各策略的处理：
+
+| 策略 | 做法 |
+|---|---|
+| `orig` | `pick_next` 扫描进程表时跳过 `pincpu` 不是本 CPU 的进程 |
+| `percpu` | `enqueue` 直接放进 `pincpu` 的队列；`steal` 跳过被固定的进程（整层都被固定时试下一层） |
+| `rr`、`prio`、`mlfq` | 策略本身不认 `pincpu`（全局队列）。由框架兜底：`scheduler()` 拿到一个固定在别的 CPU 上的进程时，用 `enqueue(p, ENQ_YIELD)` 还给策略并继续挑下一个；进程保持 RUNNABLE，`rq_since` 不变（等待时间照常累计）；连续还回 `NPROC` 次（本 CPU 没有别的可运行进程）就 `wfi` 等中断，避免空转抢队列锁 |
+
+新写的策略不需要处理 `pincpu`，框架会兜底；处理了（像 `orig`、`percpu` 那样）只是更高效。调度测试（`grade-lab-sched`）不使用 `cpupin`。
+
 ## 5. 编译配置
 
 ```
