@@ -216,6 +216,7 @@ UPROGS=\
 	$U/_cowextra\
 	$U/_rwlktest\
 	$U/_itablerwtest\
+	$U/_bigfile\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
