@@ -62,3 +62,4 @@ entry("ksupernpte");
 entry("cpupin");
 entry("rwlktest");
 entry("symlink");
+entry("kbacktrace");

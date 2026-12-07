@@ -37,7 +37,13 @@ OBJS = \
 OBJS += $(patsubst %.c,%.o,$(wildcard $K/sched_*.c))
 
 SCHED ?= orig
+# Kernel configuration switches (task 1):
+#   SUPERPAGE=0   map the kernel with 4 KiB pages only (default 1: 2 MiB)
+#   PANICTEST=1   let "bttest panic" panic the kernel on purpose, to show
+#                 the backtrace printed by panic() (default off: an
+#                 ordinary user program must not be able to crash the OS)
 SUPERPAGE ?= 1
+PANICTEST ?= 0
 
 # Policy names are case-insensitive and have short aliases:
 #   make qemu SCHED=RR | PR | MLFQ | MC
@@ -57,7 +63,8 @@ SCHED_PARAMS = TICK_INTERVAL TIMESLICE PRIO_MIN PRIO_MAX PRIO_DEFAULT \
                PCPU_STEAL PCPU_AFFINITY PCPU_POLL
 SCHED_DEFS = -DSCHED_POLICY=sched_$(SCHED) \
              $(foreach v,$(SCHED_PARAMS),$(if $($(v)),-D$(v)=$($(v)))) \
-             $(if $(filter 1,$(SUPERPAGE)),-DCONFIG_SUPERPAGE)
+             $(if $(filter 1,$(SUPERPAGE)),-DCONFIG_SUPERPAGE) \
+             $(if $(filter 1,$(PANICTEST)),-DCONFIG_PANICTEST)
 
 # Rebuild the kernel when the scheduler configuration changes.
 SCHED_CONFIG := $(SCHED_DEFS)

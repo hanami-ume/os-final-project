@@ -122,6 +122,7 @@ extern uint64 sys_ksupernpte(void);
 extern uint64 sys_cpupin(void);
 extern uint64 sys_rwlktest(void);
 extern uint64 sys_symlink(void);
+extern uint64 sys_kbacktrace(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -168,6 +169,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_cpupin]      = sys_cpupin,
   [SYS_rwlktest]    = sys_rwlktest,
   [SYS_symlink]     = sys_symlink,
+  [SYS_kbacktrace]  = sys_kbacktrace,
   // clang-format on
 };
 
@@ -214,6 +216,7 @@ static char *syscall_names[] = {
   [SYS_cpupin]         = "cpupin",
   [SYS_rwlktest]       = "rwlktest",
   [SYS_symlink]        = "symlink",
+  [SYS_kbacktrace]     = "kbacktrace",
   // clang-format on
 };
 

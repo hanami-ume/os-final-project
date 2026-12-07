@@ -140,17 +140,19 @@ sys_sysinfo(void)
 uint64
 sys_interpose(void)
 {
-  int mask;
+  uint64 mask;
   char path[MAXPATH];
   struct proc *p = myproc();
 
-  argint(0, &mask);
+  // 64-bit mask: bit n blocks system call n. Calls 32..41 (task 1 additions
+  // such as sigalarm and symlink) must be maskable too, so not argint().
+  argaddr(0, &mask);
   if (argstr(1, path, sizeof(path)) < 0)
     return -1;
   // Once confined, a process cannot weaken or replace its sandbox policy.
   if (p->sandboxed)
     return -1;
-  p->sandbox_mask = (uint)mask;
+  p->sandbox_mask = mask;
   safestrcpy(p->sandbox_path, path, sizeof(p->sandbox_path));
   p->sandboxed = 1;
   return 0;
@@ -262,6 +264,28 @@ sys_cpupin(void)
   p->pincpu = target;
   release(&p->lock);
   if (mycpu() != target)
-    sched_yield(1); // ENQ_YIELD
+    sched_yield(ENQ_YIELD); // move to the pinned cpu
   return 0;
+}
+
+// kbacktrace(0): print a backtrace of this system call's kernel stack
+// (sys_kbacktrace <- syscall <- usertrap) and return the number of frames.
+// The MIT traps lab calls backtrace() from sys_sleep(); here it is a separate
+// call so that pause() stays quiet for usertests and the scheduler tests.
+// kbacktrace(1): panic on purpose, to show panic()'s backtrace; only in a
+// kernel built with PANICTEST=1, otherwise returns -1.
+uint64
+sys_kbacktrace(void)
+{
+  int what;
+
+  argint(0, &what);
+  if (what == 1) {
+#ifdef CONFIG_PANICTEST
+    panic("bttest: deliberate panic (PANICTEST=1)");
+#else
+    return -1;
+#endif
+  }
+  return backtrace();
 }

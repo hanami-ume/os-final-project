@@ -41,7 +41,7 @@ int getpriority(int pid);
 int sync(void);
 int trace(int);
 int sysinfo(struct sysinfo *);
-int interpose(int, const char *);
+int interpose(uint64, const char *);
 int sigalarm(int, void (*handler)());
 int sigreturn(void);
 int vmprint(void);
@@ -51,6 +51,7 @@ int ksupernpte(uint64 *, uint64 *);
 int cpupin(int);
 int rwlktest(int);
 int symlink(const char *, const char *);
+int kbacktrace(int);
 
 // ulib.c
 int stat(const char *, struct stat *);

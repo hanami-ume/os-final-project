@@ -52,3 +52,6 @@
 
 // fs lab (symlink)
 #define SYS_symlink 41
+
+// traps lab (backtrace demo for bttest)
+#define SYS_kbacktrace 42

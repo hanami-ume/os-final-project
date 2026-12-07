@@ -136,12 +136,16 @@ printk(char *fmt, ...)
 
 // Walk frame pointers within the current kernel stack page and print return
 // addresses. Frame records stay on the single stack page (fp can equal top).
-void
+// With -fno-omit-frame-pointer, each frame stores the return address at
+// fp-8 and the caller's fp at fp-16. Returns the number of frames printed.
+// Called by panic(); also by sys_kbacktrace() for bttest.
+int
 backtrace(void)
 {
   uint64 fp = r_fp();
+  int n = 0;
   if (fp == 0)
-    return;
+    return 0;
   uint64 bottom = PGROUNDDOWN(fp - 1);
   uint64 top = bottom + PGSIZE;
 
@@ -150,10 +154,12 @@ backtrace(void)
     uint64 ra = *(uint64 *)(fp - 8);
     uint64 caller = *(uint64 *)(fp - 16);
     printk("%p\n", (void *)ra);
+    n++;
     if (caller <= fp)
       break;
     fp = caller;
   }
+  return n;
 }
 
 void
