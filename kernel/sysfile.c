@@ -186,6 +186,86 @@ bad:
   return -1;
 }
 
+static struct inode *
+createsymlink(char *path, char *target)
+{
+  char name[DIRSIZ], resolved[MAXPATH];
+  struct inode *dp, *ip;
+  int n;
+
+  n = strlen(target);
+  if (n == 0)
+    return 0;
+
+  if ((dp = nameiparent_follow(path, name, resolved, sizeof(resolved))) == 0)
+    return 0;
+  if (resolved[0] == '\0' || !sandbox_path_allowed(SYS_symlink, resolved)) {
+    iput(dp);
+    return 0;
+  }
+
+  ilock(dp);
+  if (dp->type != T_DIR || dp->nlink == 0) {
+    iunlockput(dp);
+    return 0;
+  }
+
+  if ((ip = dirlookup(dp, name, 0)) != 0) {
+    iunlockput(dp);
+    iput(ip);
+    return 0;
+  }
+
+  if ((ip = ialloc(dp->dev, T_SYMLINK)) == 0) {
+    iunlockput(dp);
+    return 0;
+  }
+
+  ilock(ip);
+  ip->major = 0;
+  ip->minor = 0;
+  ip->nlink = 1;
+  iupdate(ip);
+
+  if (writei(ip, 0, (uint64)target, 0, n) != n)
+    goto fail;
+  if (dirlink(dp, name, ip->inum) < 0)
+    goto fail;
+
+  iunlockput(dp);
+  return ip;
+
+fail:
+  ip->nlink = 0;
+  iupdate(ip);
+  iunlock(ip);
+  iput(ip);
+  iunlockput(dp);
+  return 0;
+}
+
+uint64
+sys_symlink(void)
+{
+  char target[MAXPATH], path[MAXPATH];
+  struct inode *ip;
+
+  if (argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0)
+    return -1;
+  if (!sandbox_path_allowed(SYS_symlink, target) ||
+      !sandbox_path_allowed(SYS_symlink, path))
+    return -1;
+
+  begin_op();
+  if ((ip = createsymlink(path, target)) == 0) {
+    end_op();
+    return -1;
+  }
+  iunlockput(ip);
+  end_op();
+  return 0;
+}
+
 // Is the directory dp empty except for "." and ".." ?
 static int
 isdirempty(struct inode *dp)
@@ -265,10 +345,17 @@ static struct inode *
 create(char *path, short type, short major, short minor)
 {
   struct inode *ip, *dp;
-  char name[DIRSIZ];
+  char name[DIRSIZ], resolved[MAXPATH];
 
-  if ((dp = nameiparent(path, name)) == 0)
+  // Follow symbolic links in parent directory components.
+  if ((dp = nameiparent_follow(path, name, resolved, sizeof(resolved))) == 0)
     return 0;
+  int sysno = (type == T_DIR) ? SYS_mkdir :
+              (type == T_DEVICE) ? SYS_mknod : SYS_open;
+  if (resolved[0] == '\0' || !sandbox_path_allowed(sysno, resolved)) {
+    iput(dp);
+    return 0;
+  }
 
   ilock(dp);
 
@@ -334,7 +421,7 @@ fail:
 uint64
 sys_open(void)
 {
-  char path[MAXPATH];
+  char path[MAXPATH], resolved[MAXPATH];
   int fd, omode;
   struct file *f;
   struct inode *ip;
@@ -349,13 +436,34 @@ sys_open(void)
   begin_op();
 
   if (omode & O_CREATE) {
-    ip = create(path, T_FILE, 0, 0);
-    if (ip == 0) {
+    if ((ip = namei_follow(path, !(omode & O_NOFOLLOW), resolved,
+                           sizeof(resolved))) == 0) {
+      if ((ip = create(path, T_FILE, 0, 0)) == 0) {
+        end_op();
+        return -1;
+      }
+    } else {
+      if (resolved[0] == '\0' || !sandbox_path_allowed(SYS_open, resolved)) {
+        iput(ip);
+        end_op();
+        return -1;
+      }
+      ilock(ip);
+      if (ip->type != T_FILE && ip->type != T_DEVICE &&
+          !(ip->type == T_SYMLINK && (omode & O_NOFOLLOW))) {
+        iunlockput(ip);
+        end_op();
+        return -1;
+      }
+    }
+  } else {
+    if ((ip = namei_follow(path, !(omode & O_NOFOLLOW), resolved,
+                           sizeof(resolved))) == 0) {
       end_op();
       return -1;
     }
-  } else {
-    if ((ip = namei(path)) == 0) {
+    if (resolved[0] == '\0' || !sandbox_path_allowed(SYS_open, resolved)) {
+      iput(ip);
       end_op();
       return -1;
     }

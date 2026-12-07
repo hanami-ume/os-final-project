@@ -20,7 +20,7 @@ main(int argc, char *argv[])
   int r;
 
   if (argc != 2) {
-    fprintf(2, "Usage: sbtest getpid|fork|escape|forkpath\n");
+    fprintf(2, "Usage: sbtest getpid|fork|escape|forkpath|symlink\n");
     exit(1);
   }
 
@@ -56,6 +56,24 @@ main(int argc, char *argv[])
     }
     if (r > 0)
       wait(0);
+  } else if (strcmp(argv[1], "symlink") == 0) {
+    int fd = open("sb_secret", O_CREATE | O_RDWR);
+    if (fd >= 0) {
+      write(fd, "TOPSECRET", 9);
+      close(fd);
+    }
+    symlink("sb_secret", "sb_link");
+    if (interpose(1 << 15, "sb_link") < 0) {
+      printf("sbtest: interpose failed\n");
+      exit(1);
+    }
+    r = open("sb_link", O_RDONLY);
+    if (r < 0) {
+      printf("sbtest: symlink bypass blocked\n");
+    } else {
+      printf("sbtest: symlink bypass ESCAPED\n");
+      close(r);
+    }
   } else {
     fprintf(2, "sbtest: unknown test %s\n", argv[1]);
     exit(1);

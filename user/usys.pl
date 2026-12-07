@@ -61,3 +61,4 @@ entry("pgpte");
 entry("ksupernpte");
 entry("cpupin");
 entry("rwlktest");
+entry("symlink");

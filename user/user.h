@@ -50,6 +50,7 @@ uint64 pgpte(void *);
 int ksupernpte(uint64 *, uint64 *);
 int cpupin(int);
 int rwlktest(int);
+int symlink(const char *, const char *);
 
 // ulib.c
 int stat(const char *, struct stat *);

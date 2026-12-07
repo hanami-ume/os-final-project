@@ -121,6 +121,7 @@ extern uint64 sys_pgpte(void);
 extern uint64 sys_ksupernpte(void);
 extern uint64 sys_cpupin(void);
 extern uint64 sys_rwlktest(void);
+extern uint64 sys_symlink(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -166,6 +167,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_ksupernpte]  = sys_ksupernpte,
   [SYS_cpupin]      = sys_cpupin,
   [SYS_rwlktest]    = sys_rwlktest,
+  [SYS_symlink]     = sys_symlink,
   // clang-format on
 };
 
@@ -211,6 +213,7 @@ static char *syscall_names[] = {
   [SYS_ksupernpte]     = "ksupernpte",
   [SYS_cpupin]         = "cpupin",
   [SYS_rwlktest]       = "rwlktest",
+  [SYS_symlink]        = "symlink",
   // clang-format on
 };
 
@@ -219,7 +222,7 @@ is_path_syscall(int num)
 {
   return num == SYS_open || num == SYS_exec || num == SYS_unlink ||
          num == SYS_chdir || num == SYS_mkdir || num == SYS_mknod ||
-         num == SYS_link;
+         num == SYS_link || num == SYS_symlink;
 }
 
 static int

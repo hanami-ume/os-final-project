@@ -829,3 +829,167 @@ nameiparent(char *path, char *name)
 {
   return namex(path, 1, name);
 }
+
+// Maximum symbolic link expansions per path lookup (cycle / stack guard).
+#define NSYMLINK 10
+
+static int
+resolved_push(char *resolved, int *rlen, int rsz, int is_abs, const char *comp)
+{
+  if (resolved == 0)
+    return 0;
+
+  int len = 0;
+  while (len < DIRSIZ && comp[len] != '\0')
+    len++;
+
+  if (len == 1 && comp[0] == '.')
+    return 0;
+  if (len == 2 && comp[0] == '.' && comp[1] == '.') {
+    int minlen = is_abs ? 1 : 0;
+    if (*rlen > minlen) {
+      while (*rlen > minlen && resolved[*rlen - 1] != '/')
+        (*rlen)--;
+      if (*rlen > minlen && resolved[*rlen - 1] == '/')
+        (*rlen)--;
+      resolved[*rlen] = '\0';
+      return 0;
+    }
+    if (is_abs)
+      return 0;
+  }
+
+  int need_slash = (*rlen > 0 && resolved[*rlen - 1] != '/');
+  if (*rlen + need_slash + len + 1 > rsz)
+    return -1;
+  if (need_slash)
+    resolved[(*rlen)++] = '/';
+  memmove(resolved + *rlen, comp, len);
+  *rlen += len;
+  resolved[*rlen] = '\0';
+  return 0;
+}
+
+// Iteratively resolve a path with symlink expansion (capped at NSYMLINK).
+// If `resolved` is non-NULL, record the canonicalized target path so sandbox
+// path whitelisting checks the post-symlink destination rather than the link name.
+static struct inode *
+namex_follow(char *path, int parent, char *name, int follow, char *resolved,
+             int rsz)
+{
+  struct inode *ip, *next;
+  char pending[MAXPATH], target[MAXPATH];
+  char *rest;
+  int links = 0, n, tail;
+  int is_abs = (*path == '/');
+  int rlen = 0, roverflow = 0;
+
+  if (strlen(path) >= MAXPATH)
+    return 0;
+  safestrcpy(pending, path, sizeof(pending));
+  if (resolved && rsz > 0) {
+    if (is_abs && rsz > 1) {
+      resolved[0] = '/';
+      resolved[1] = '\0';
+      rlen = 1;
+    } else {
+      resolved[0] = '\0';
+    }
+  }
+
+  if (is_abs)
+    ip = iget(ROOTDEV, ROOTINO);
+  else
+    ip = idup(myproc()->cwd);
+
+  while ((rest = skipelem(pending, name)) != 0) {
+    ilock(ip);
+    if (ip->type != T_DIR || ip->nlink == 0) {
+      iunlockput(ip);
+      return 0;
+    }
+    if (parent && *rest == 0) {
+      if (resolved_push(resolved, &rlen, rsz, is_abs, name) < 0)
+        roverflow = 1;
+      iunlock(ip);
+      if (resolved && roverflow && rsz > 0)
+        resolved[0] = '\0';
+      return ip;
+    }
+    next = dirlookup(ip, name, 0);
+    iunlock(ip);
+    if (next == 0) {
+      iput(ip);
+      return 0;
+    }
+    ilock(next);
+    if (next->type == T_SYMLINK && (follow || *rest != 0)) {
+      n = next->size;
+      if (++links > NSYMLINK || n <= 0 || n >= MAXPATH ||
+          readi(next, 0, (uint64)target, 0, n) != n) {
+        iunlockput(next);
+        iput(ip);
+        return 0;
+      }
+      target[n] = 0;
+      iunlockput(next);
+
+      tail = strlen(rest);
+      if (n + (tail ? 1 + tail : 0) >= MAXPATH) {
+        iput(ip);
+        return 0;
+      }
+      if (tail) {
+        target[n++] = '/';
+        memmove(target + n, rest, tail + 1);
+      }
+      if (target[0] == '/') {
+        iput(ip);
+        ip = iget(ROOTDEV, ROOTINO);
+        is_abs = 1;
+        rlen = 0;
+        roverflow = 0;
+        if (resolved && rsz > 1) {
+          resolved[0] = '/';
+          resolved[1] = '\0';
+          rlen = 1;
+        }
+      }
+      safestrcpy(pending, target, sizeof(pending));
+    } else {
+      if (resolved_push(resolved, &rlen, rsz, is_abs, name) < 0)
+        roverflow = 1;
+      iunlock(next);
+      iput(ip);
+      ip = next;
+      memmove(pending, rest, strlen(rest) + 1);
+    }
+  }
+  if (parent) {
+    iput(ip);
+    return 0;
+  }
+  if (resolved && rsz > 0) {
+    if (roverflow)
+      resolved[0] = '\0';
+    else if (rlen == 0 && !is_abs && rsz >= 2) {
+      resolved[0] = '.';
+      resolved[1] = '\0';
+    }
+  }
+  return ip;
+}
+
+// Both helpers must be called inside a transaction since they call iput().
+struct inode *
+namei_follow(char *path, int follow, char *resolved, int rsz)
+{
+  char name[DIRSIZ];
+  return namex_follow(path, 0, name, follow, resolved, rsz);
+}
+
+struct inode *
+nameiparent_follow(char *path, char *name, char *resolved, int rsz)
+{
+  return namex_follow(path, 1, name, 1, resolved, rsz);
+}

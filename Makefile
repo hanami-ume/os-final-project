@@ -217,6 +217,8 @@ UPROGS=\
 	$U/_rwlktest\
 	$U/_itablerwtest\
 	$U/_bigfile\
+	$U/_symlinktest\
+	$U/_lab9test\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

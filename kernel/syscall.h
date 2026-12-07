@@ -49,3 +49,6 @@
 // lock lab
 #define SYS_cpupin         39
 #define SYS_rwlktest       40
+
+// fs lab (symlink)
+#define SYS_symlink        41
