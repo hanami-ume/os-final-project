@@ -378,19 +378,15 @@ uvmfree(pagetable_t pagetable, uint64 sz)
   freewalk(pagetable);
 }
 
-// Given a parent process's page table, copy
-// its memory into a child's page table.
-// Copies both the page table and the
-// physical memory.
-// returns 0 on success, -1 on failure.
-// frees any allocated pages on failure.
+// Given a parent process's page table, share its user pages with the child's
+// page table via copy-on-write (clearing PTE_W and setting PTE_COW on writable
+// mappings).
 int
 uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
 {
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
 
   for (i = 0; i < sz; i += PGSIZE) {
     if ((pte = walk(old, i, 0)) == 0)
@@ -399,17 +395,19 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
       continue; // physical page hasn't been allocated
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
-    if ((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char *)pa, PGSIZE);
-    if (mappages(new, i, PGSIZE, (uint64)mem, flags) != 0) {
-      kfree(mem);
-      goto err;
+    if (flags & PTE_W) {
+      flags = (flags & ~PTE_W) | PTE_COW;
+      *pte = PA2PTE(pa) | flags;
     }
+    if (mappages(new, i, PGSIZE, pa, flags) != 0)
+      goto err;
+    kaddref(pa);
   }
+  sfence_vma();
   return 0;
 
 err:
+  sfence_vma();
   uvmunmap(new, 0, i / PGSIZE, 1);
   return -1;
 }
@@ -449,9 +447,11 @@ copyout(pagetable_t pagetable, uint64 psz, uint64 dstva, char *src, uint64 len)
     }
 
     pte = walk(pagetable, va0, 0);
-    // forbid copyout over read-only user text pages.
-    if ((*pte & PTE_W) == 0)
-      return -1;
+    // Read-only text/guard pages fail inside vmfault; COW pages get copied.
+    if ((*pte & PTE_W) == 0) {
+      if ((pa0 = vmfault(pagetable, psz, va0, 0)) == 0)
+        return -1;
+    }
 
     n = PGSIZE - (dstva - va0);
     if (n > len)
@@ -540,21 +540,37 @@ copyinstr(pagetable_t pagetable, uint64 psz, char *dst, uint64 srcva,
   }
 }
 
-// allocate and map user memory if process is referencing a page
-// that was lazily allocated in sys_sbrk().
-// returns 0 if va is invalid or already mapped, or if
-// out of physical memory, and physical address if successful.
+// Resolve a COW write fault or a lazy allocation. read=1 means a load fault.
+// Returns the physical page address on success, or 0 on invalid access/OOM.
 uint64
 vmfault(pagetable_t pagetable, uint64 psz, uint64 va, int read)
 {
   uint64 mem;
 
-  if (va >= psz)
+  if (va >= psz || va >= MAXVA)
     return 0;
   va = PGROUNDDOWN(va);
-  if (ismapped(pagetable, va)) {
-    return 0;
+  pte_t *pte = walk(pagetable, va, 0);
+  if (pte && (*pte & PTE_V)) {
+    if (read || (*pte & (PTE_U | PTE_COW)) != (PTE_U | PTE_COW))
+      return 0;
+    uint64 oldpa = PTE2PA(*pte);
+    uint flags = (PTE_FLAGS(*pte) | PTE_W) & ~PTE_COW;
+    if (krefcount(oldpa) == 1) {
+      *pte = PA2PTE(oldpa) | flags;
+      sfence_vma();
+      return oldpa;
+    }
+    mem = (uint64)kalloc();
+    if (mem == 0)
+      return 0;
+    memmove((void *)mem, (void *)oldpa, PGSIZE);
+    *pte = PA2PTE(mem) | flags;
+    sfence_vma();
+    kfree((void *)oldpa);
+    return mem;
   }
+
   mem = (uint64)kalloc();
   if (mem == 0)
     return 0;
@@ -563,6 +579,7 @@ vmfault(pagetable_t pagetable, uint64 psz, uint64 va, int read)
     kfree((void *)mem);
     return 0;
   }
+  sfence_vma();
   return mem;
 }
 

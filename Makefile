@@ -212,6 +212,8 @@ UPROGS=\
 	$U/_pgtblextra\
 	$U/_kalloctest\
 	$U/_stats\
+	$U/_cowtest\
+	$U/_cowextra\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

@@ -29,6 +29,17 @@ struct {
   uint nfree;
 } __attribute__((aligned(64))) kmem[NCPU];
 
+// Global per-physical-page reference count for COW fork. Atomic operations
+// keep refcounting decoupled from per-CPU freelist locks (no lock ordering
+// issues with kmem[NCPU]).
+static int refs[(PHYSTOP - KERNBASE) / PGSIZE];
+
+static inline int
+pa2idx(uint64 pa)
+{
+  return (pa - KERNBASE) / PGSIZE;
+}
+
 void
 kinit()
 {
@@ -42,12 +53,15 @@ freerange(void *pa_start, void *pa_end)
 {
   char *p;
   p = (char *)PGROUNDUP((uint64)pa_start);
-  for (; p + PGSIZE <= (char *)pa_end; p += PGSIZE)
+  for (; p + PGSIZE <= (char *)pa_end; p += PGSIZE) {
+    // Give kfree() an initial reference of 1 during boot.
+    __atomic_store_n(&refs[pa2idx((uint64)p)], 1, __ATOMIC_RELAXED);
     kfree(p);
+  }
 }
 
 // Free the page of physical memory pointed at by pa,
-// returning it to the current CPU's freelist.
+// returning it to the current CPU's freelist once its refcount hits 0.
 void
 kfree(void *pa)
 {
@@ -56,7 +70,13 @@ kfree(void *pa)
   if (((uint64)pa % PGSIZE) != 0 || (char *)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
 
-  // Fill with junk to catch dangling refs.
+  int rem = __atomic_sub_fetch(&refs[pa2idx((uint64)pa)], 1, __ATOMIC_ACQ_REL);
+  if (rem < 0)
+    panic("kfree: ref");
+  if (rem > 0)
+    return;
+
+  // Fill with junk only after the last owner releases the page.
   memset(pa, 1, PGSIZE);
 
   r = (struct run *)pa;
@@ -124,9 +144,29 @@ kalloc(void)
   }
   pop_off();
 
-  if (r)
+  if (r) {
+    __atomic_store_n(&refs[pa2idx((uint64)r)], 1, __ATOMIC_RELEASE);
     memset((char *)r, 5, PGSIZE); // fill with junk
+  }
   return (void *)r;
+}
+
+void
+kaddref(uint64 pa)
+{
+  if (pa % PGSIZE != 0 || pa < (uint64)end || pa >= PHYSTOP)
+    panic("kaddref");
+  int n = __atomic_add_fetch(&refs[pa2idx(pa)], 1, __ATOMIC_ACQ_REL);
+  if (n <= 1)
+    panic("kaddref: ref");
+}
+
+int
+krefcount(uint64 pa)
+{
+  if (pa % PGSIZE != 0 || pa < (uint64)end || pa >= PHYSTOP)
+    panic("krefcount");
+  return __atomic_load_n(&refs[pa2idx(pa)], __ATOMIC_ACQUIRE);
 }
 
 // Return the amount of free physical memory in bytes across all CPUs.
