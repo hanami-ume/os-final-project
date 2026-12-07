@@ -13,6 +13,7 @@
 | `mkfs/` | 宿主端磁盘镜像构造工具 `mkfs`（与 `kernel/fs.h`、`kernel/param.h` 共享布局定义） |
 | `tools/` | 调度辅助工具（`xv6run.py`、`sched-viz.py`、`sched-compare`、`mkskeleton`） |
 | `doc/` | 项目设计文档、测试说明及任务一整合文档（`doc/integrate/`） |
+| 根目录脚本 | `grade-lab-sched`（任务二调度评分）、`grade-lab-integrate`（任务一测试程序评分）、`test-xv6.py`（usertests / crash） |
 
 ---
 

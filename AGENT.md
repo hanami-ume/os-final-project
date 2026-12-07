@@ -15,7 +15,7 @@
 3. **移植，而不是合并**：本地 lab 代码和本仓库的 git 历史无关，上游 xv6 的版本也可能不同。不要用 `git merge` 或整文件覆盖。做法是：取出 lab 相对于它自己基线的 diff，读懂，再在本仓库对应位置手工落地。
 4. **没有找到来源就停下来问人**，不要自己从零编一个实现冒充"已完成的 lab"。如果组里确实没做过某一项，在 `doc/integrate/sources.md` 里标"需新写"，并先问清由谁来写。
 5. 每完成一项都跑第 6 节的回归。调度测试（`./grade-lab-sched`）失败时，先修好再继续。
-6. 代码风格：CI 会运行 `make fmt && git diff --exit-code`（clang-format）。提交前运行 `make fmt`。
+6. 代码风格：CI 会运行 `make fmt && git diff --exit-code`（clang-format）。提交前运行 `make fmt`。需要 clang-format 19 及以上（18 不认识 `.clang-format` 里的 `BreakAfterReturnType`）：`sudo apt-get install -y clang-format-20 && sudo ln -sf /usr/bin/clang-format-20 /usr/local/bin/clang-format`。
 7. 不要提交构建产物（`*.o`、`fs.img`、`kernel/kernel` 等，`.gitignore` 已覆盖）。也不要提交 lab 目录里的个人文件，例如 `time.txt`、`answers-*.txt`。
 
 ## 1. 本地目录
@@ -170,6 +170,7 @@ make fmt && git diff --exit-code                  # 格式
 ### 6.3 每完成一大块（4.x）跑一次完整回归
 
 ```bash
+./grade-lab-integrate                             # 任务一的测试程序（32 项，约 10 分钟）
 ./test-xv6.py usertests                           # 完整 usertests（默认 SCHED=orig）
 ./grade-lab-sched                                 # 全部调度测试（较慢）
 ./grade-lab-sched -p percpu --usertests           # percpu + usertests，1 核与 3 核
@@ -197,25 +198,29 @@ make fmt && git diff --exit-code                  # 格式
 
 ## 9. 完成清单（对照课件任务 1）
 
-- [ ] 统一目录结构，模块说明（`layout.md`）
-- [ ] Makefile 完整，测试程序全部在 UPROGS 中
-- [ ] 核心数据结构与关键逻辑有注释
-- [ ] usertests、kalloctest、cowtest、pgtbltest、symlinktest 等测试全部通过
-- [ ] trace
-- [ ] sysinfo
-- [ ] sandbox（含路径白名单拦截）
-- [ ] backtrace，并在 panic 中调用
-- [ ] alarm（sigalarm / sigreturn）
-- [ ] vmprint
-- [ ] pgaccess
-- [ ] ugetpid（共享页加速）
-- [ ] superpages（可配置）
-- [ ] COW fork
-- [ ] per-CPU 空闲链表的物理内存分配器 + 偷取
-- [ ] RWSpinlock，应用于 `itable.lock`，带防饿死
-- [ ] 双级间接块（大文件）
-- [ ] symlink，带死循环深度检测
-- [ ] 回归：`usertests`、`grade-lab-sched`（含 percpu）、`crash` 全部通过
+状态（第二轮复核后）：功能全部移植，`./grade-lab-integrate` 32/32；长测试（完整 usertests、bigfile、rwlktest 失败率）在本地跑，见 [`doc/integrate/NOTES.md`](doc/integrate/NOTES.md) §4.4。
+
+- [x] 统一目录结构，模块说明（`layout.md`）
+- [x] Makefile 完整，测试程序全部在 UPROGS 中（`LAB_TEST_PROGS`）
+- [x] 核心数据结构与关键逻辑有注释
+- [x] kalloctest、cowtest、pgtbltest、symlinktest 等测试通过（`./grade-lab-integrate`）
+- [ ] 完整 usertests 通过（本地：`./test-xv6.py usertests`）
+- [x] trace
+- [x] sysinfo
+- [x] sandbox（含路径白名单拦截；64 位掩码）
+- [x] backtrace，并在 panic 中调用（`bttest`；`make qemu PANICTEST=1` 后 `bttest panic`）
+- [x] alarm（sigalarm / sigreturn）
+- [x] vmprint
+- [x] pgaccess
+- [x] ugetpid（共享页加速）
+- [x] superpages（可配置：`SUPERPAGE=0/1`）
+- [x] COW fork
+- [x] per-CPU 空闲链表的物理内存分配器 + 偷取
+- [x] RWSpinlock，应用于 `itable.lock`，带防饿死
+- [x] 双级间接块（大文件）
+- [x] symlink，带死循环深度检测
+- [x] 回归：`grade-lab-sched`、`grade-lab-integrate`、`crash`
+- [ ] 回归：`grade-lab-sched -p percpu --usertests`（本地）
 - [ ] PR：`integrate` → `main`，CI 通过
 
 任务 3（网络）、任务 4（mmap）、任务 5（安全）由各自负责的组员在 `integrate` 完成后的基础上开分支做，本次整合不包含它们。但要注意：mmap 会复用 COW 与缺页处理，sandbox 与任务 5 的"沙箱"有交集，接口和注释要写清楚，方便他们接着做。

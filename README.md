@@ -18,6 +18,8 @@
 | [doc/handout.md](doc/handout.md) | **实验讲义**（给学生）：任务、评分、报告要求 |
 | [doc/compare.md](doc/compare.md) | 策略对比实验数据与分析 |
 | [doc/lab10-task2.md](doc/lab10-task2.md) | OS Lab 10 任务 2 方案 A（每 CPU MLFQ）：要求与实现、测试对照，验收演示 |
+| [AGENT.md](AGENT.md) | OS Lab 10 任务 1（集成各次 lab）的工作指南与完成清单 |
+| [doc/integrate/](doc/integrate/) | 任务 1：来源盘点 `sources.md`、系统调用表 `syscalls.md`、模块划分 `layout.md`、整合与复核记录 `NOTES.md` |
 
 ## 环境
 
@@ -50,6 +52,7 @@ make qemu SCHED=rr CPUS=1        # SCHED 选择 kernel/sched_<name>.c；参数�
 #   smptest                      多核测试（CPUS=3；SCHED=percpu 时全部适用）
 ./grade-lab-sched                # 一键评分（make grade）
 ./grade-lab-sched --usertests    # 同时跑上游回归测试
+./grade-lab-integrate            # 任务 1：各 lab 测试程序（--slow 加上 bigfile）
 tools/sched-compare              # 各策略在同样负载下的对比表
 tools/sched-viz.py -r "SCHED=rr CPUS=3" -c "schedviz -d mixed"   # HTML 甘特图
 ```
@@ -82,4 +85,5 @@ tools/mkskeleton /tmp/v && cp tools/validation/*.c /tmp/v/kernel/ && (cd /tmp/v 
 - [x] M3 Priority（20 级队列 + 位图；抢占/非抢占；aging）
 - [x] M4 MLFQ（4 层，配额 1/2/4/8，跨睡眠累计防刷级，周期 boost）
 - [x] M5 Per-CPU MLFQ（每 CPU 4 层队列 + 独立锁；fork 放到最空闲的 CPU，唤醒回到上次的 CPU，空闲时偷取最高层进程）—— 即 OS Lab 10 任务 2 方案 A，见 [doc/lab10-task2.md](doc/lab10-task2.md)
+- [x] OS Lab 10 任务 1：集成 lab3–lab9 的功能（trace、sysinfo、sandbox、backtrace、alarm、vmprint、pgaccess、ugetpid、superpages、COW、per-CPU kalloc、RWSpinlock、bigfile、symlink），一键测试 `./grade-lab-integrate`，见 [AGENT.md](AGENT.md)、[doc/integrate/NOTES.md](doc/integrate/NOTES.md)
 - [x] M6 发布：skeleton 生成脚本与存根、讲义 [doc/handout.md](doc/handout.md)、评分脚本（panic 快速失败、`--list` 显示分数）、策略对比报告 [doc/compare.md](doc/compare.md)、在 skeleton 上独立实现全部 4 个策略验证测试

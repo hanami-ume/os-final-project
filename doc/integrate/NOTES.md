@@ -76,8 +76,67 @@
   - `kalloctest` / `stats`：`test1 OK (tot=0)`、`test2 OK`、`test3 OK`、`test4 OK (tot=6065)`；`stats` 正常输出锁统计。
   - `cowtest` / `cowextra`：`ALL COW TESTS PASSED`、`ALL COW EXTRA TESTS PASSED`。
   - `itablerwtest`：`itablerwtest: OK`。
-  - `rwlktest`（`CPUS=4`）：在干净构建后分别验证 `SCHED=percpu` 与 `SCHED=orig`，均输出 **`rwlktest: 4/4 CPUs succeeded`**（注：此前曾观测到 1 次 `orig` 与 1 次 `percpu` 在 step 6 因宿主机 QEMU `printk` 串口延迟触发 `delay()` 竞态返回 `3/4`，属 `rwlktest` 既有硬件/模拟器时序敏感现象）。
+  - `rwlktest`（`CPUS=4`）：在干净构建后分别验证 `SCHED=percpu` 与 `SCHED=orig`，均输出 **`rwlktest: 4/4 CPUs succeeded`**（注：此前曾观测到 1 次 `orig` 与 1 次 `percpu` 返回 `3/4`，失败都在 step 6 写者优先测试。这一步靠 `delay()` 忙等制造"读者持锁期间写者到达"的时序，在 QEMU 下对宿主机负载敏感；原因尚未定位到具体代码，复核时 `grade-lab-integrate` 中 orig/percpu 各 1 次均为 4/4，失败率需本地循环统计，见第 4 节待办）。
   - `bigfile`（干净构建，`timeout=700s`）：`wrote 65803 blocks` -> `reading bigfile` -> `bigfile done; ok`。
   - `symlinktest` / `lab9test`：`test symlinks: ok`、`test concurrent symlinks: ok`、`lab9test: ALL TESTS PASSED`。
-- **代码格式说明**：
-  - 本地环境未安装 `clang-format` 工具，因此未能在本地运行 CI 中的 `make fmt && git diff --exit-code` 检查（CI 环境需安装 `clang-format` 后校验或调整格式）。
+- **代码格式**：见第 4 节，复核时已用 clang-format 20 格式化（clang-format 18 不认识 `.clang-format` 中的 `BreakAfterReturnType`，需 19 及以上）。
+
+---
+
+## 4. 复核与修复（第二轮，集成到可交付状态）
+
+第一轮整合推送后 CI 失败（`make fmt` 不通过）。复核时在 Linux 沙箱中装上 RISC-V 工具链、QEMU 和 clang-format 20，审查代码并跑了轻量测试，发现并修复了以下问题。
+
+### 4.1 修复的缺陷
+
+| # | 问题 | 现象 | 修复 |
+|---|---|---|---|
+| 1 | **pipe 释放时没有从锁统计表注销**（lock lab 的 `freelock()` 漏移植） | `kalloctest` 读 `statistics` 时内核 panic：`scause=0xd stval=0x0101010101010101`，`strncmp` 读到已释放、被 `kfree` 填成 `0x01` 的 pipe 页里的锁名 | `pipeclose()` 在 `kfree(pi)` 前调用 `freelock(&pi->lock)`（`kernel/pipe.c`）。只有前面跑过用到 pipe 的程序才会触发，所以第一轮单独跑 `kalloctest` 时没暴露 |
+| 2 | **COW 与内存耗尽**：COW 写缺页时 `kalloc()` 一失败就杀进程 | `kalloctest` test3 在 `SCHED=percpu`、`SCHED=rr` 下必现 `usertrap(): unexpected scause 0xf`（地址在用户栈上），`a child failed`；orig 下靠时序碰巧通过 | test3 让一个进程反复把空闲内存全部 `sbrk` 走再还回来，同时另一个进程反复 `fork`。没有 COW 时 `fork` 当场复制、内存不够就返回 -1；有了 COW，复制推迟到 fork 后第一次写栈，恰好赶上内存被占满就被杀。修复：`usertrap()` 中 COW 写缺页因缺内存失败时，`yield()` 后重试，最多等 `COW_WAIT_TICKS`（20 tick），超时或进程被 kill 才放弃（`kernel/trap.c` 的 `cow_wait()`、`kernel/vm.c` 的 `iscowpage()`）。只在 `usertrap()` 里等：`copyout()` 可能在持有自旋锁时调用（如 `piperead`），不能让出 CPU，仍立即失败 |
+| 3 | **sandbox 掩码只有 32 位** | `sys_interpose` 用 `argint` 读掩码，30–42 号中 ≥32 的调用（`symlink`、`sigalarm` 等）无法被屏蔽 | 内核改用 `argaddr` 读 64 位；`user.h` 原型改为 `interpose(uint64, const char *)`；`sandbox` 命令行掩码支持十进制和 `0x` 十六进制的 64 位值；`sbtest highmask` 验证 `symlink`(41)、`sigalarm`(33) 被拦截而 `getpid` 不受影响 |
+| 4 | **`cpupin` 只在 orig/percpu 下有效** | `rr`/`prio`/`mlfq` 是全局队列，忽略 `pincpu`，`kalloctest` test4 的"每 CPU 一个子进程"不成立 | 在框架 `scheduler()` 中兜底（`kernel/sched_core.c`）：拿到固定在别的 CPU 上的进程就还给策略，见 [`doc/sched-api.md`](../sched-api.md) §4.1。另外 `sys_cpupin` 中 `sched_yield(1)`（1 是 `ENQ_NEW`，注释却写 `ENQ_YIELD`）改为 `sched_yield(ENQ_YIELD)`；`percpu_steal` 在最高非空层全是被固定的进程时改为继续试下一层 |
+| 5 | **`bttest` 名存实亡** | 第一轮为避免刷屏去掉了 `sys_pause()` 中的 `backtrace()`，而 MIT 的 `bttest` 只是 `pause(1)`，于是它什么都不测 | 新增系统调用 42 `kbacktrace`：`kbacktrace(0)` 打印本次系统调用的内核回溯并返回帧数，`bttest` 要求 ≥3 帧（`sys_kbacktrace`、`syscall`、`usertrap`）；`backtrace()` 改为返回帧数。演示 panic 回溯：`make qemu PANICTEST=1` 后运行 `bttest panic`（默认编译不开，普通程序不能让内核 panic） |
+| 6 | **CI 格式检查失败** | `make fmt && git diff --exit-code` 有 11 个文件不一致 | 用 clang-format 20 执行 `make fmt` |
+| 7 | **`test-xv6.py` 超时** | `FSSIZE=200000` 后 `writebig` 单项几分钟，整体 300s/600s 上限必超 | 改为每个 usertests 测试单独计时（看到新的 `test <name>: ` 就重新计时），另有整体上限，见 `test-xv6.py` 的 `monitor()`；单项上限可用 `--test-timeout` 调整 |
+
+### 4.2 新增：任务一一键测试 `grade-lab-integrate`
+
+复用 `grade-lab-sched` 的运行器（每个测试单独超时、挂住后重启、检测 panic），把各 lab 移植来的测试程序按配置分组：
+
+| 套件 | 配置 | 测试 |
+|---|---|---|
+| `task1-orig-cpu3` | `SCHED=orig CPUS=3` | trace、sysinfotest、sandbox（getpid/fork/escape/path/symlink/highmask）、bttest、alarmtest、alarmextra、pgtbltest、pgtblextra、cowtest、cowextra、kalloctest、itablerwtest、symlinktest、lab9test |
+| `task1-percpu-cpu3` | `SCHED=percpu CPUS=3` | 并发相关的子集：sysinfotest、alarmtest、cowtest、kalloctest、itablerwtest、symlinktest、sandbox_fork |
+| `task1-rr-cpu3` | `SCHED=rr CPUS=3` | kalloctest、cowtest（验证 cpupin 的框架兜底） |
+| `task1-orig-cpu4`、`task1-percpu-cpu4` | `CPUS=4` | rwlktest |
+| `task1-nosuperpage` | `SUPERPAGE=0` | pgtbltest 的 `ksuper_test` 必须失败（证明开关真的关掉了超级页） |
+| `task1-panic` | `PANICTEST=1` | `bttest panic`：panic 后打印 backtrace |
+| `task1-slow-orig-cpu3`（`--slow`） | `SCHED=orig CPUS=3` | bigfile |
+
+```bash
+./grade-lab-integrate            # 32 项，约 10 分钟
+./grade-lab-integrate --slow     # 加上 bigfile
+```
+
+### 4.3 复核时的测试结果（Linux 沙箱，4 核）
+
+- 编译：默认、`SCHED=percpu`、`SUPERPAGE=0`、`PANICTEST=1` 均通过（`-Werror`）。
+- `./grade-lab-integrate`：**32/32**。
+- `./grade-lab-sched`：见下方"调度回归"一行（复核修改了 `sched_core.c`、`sched_percpu.c`）。
+- usertests：交给本地（单项 > 90s 的测试较多，见 4.4）。
+
+### 4.4 需要在本地完成的长测试
+
+| 命令 | 说明 |
+|---|---|
+| `./test-xv6.py usertests` | 完整 usertests，含 `writebig`、`bigdir`、`manywrites`、`diskfull` 等（单项可能几分钟到几十分钟） |
+| `./grade-lab-sched -p percpu --usertests` | percpu 下 1 核、3 核 usertests |
+| `./grade-lab-integrate --slow` | bigfile |
+| `for i in $(seq 20); do ./grade-lab-integrate cpu4; done` | rwlktest 失败率统计 |
+
+### 4.5 对上游 usertests 的改动（及理由）
+
+`user/usertests.c` 有两处改动，都是 USYSCALL 页（`TRAPFRAME - PGSIZE`，ugetpid）带来的：
+
+- `lazy_copy`：从"读写都应失败"的地址表中去掉 `0x3fffffd000`。这一页现在映射为用户只读（`PTE_R|PTE_U`），`write(fd, 0x3fffffd000, ...)`（内核从这一页读）会成功，这是 ugetpid 的设计本意；`read()` 写入这一页仍然会失败。
+- `lazy_sbrk`：用户地址空间上限从 `TRAPFRAME` 变为 `UTOP = USYSCALL`，测试中的 `TRAPFRAME - PGSIZE` 相应改为 `UTOP - PGSIZE`。

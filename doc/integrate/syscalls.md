@@ -47,21 +47,22 @@
 
 ---
 
-## 3. 任务一新增系统调用（30–41）
+## 3. 任务一新增系统调用（30–42）
 
 | 编号 | 名称 | 用户态原型 | 来源 Lab | 实现位置 | 测试程序 |
 |---|---|---|---|---|---|
 | 30 | `trace` | `int trace(int);` | `lab3` / `xv6-labs-2026` (`syscall`) | `kernel/sysproc.c`, `kernel/syscall.c` | `trace` |
 | 31 | `sysinfo` | `int sysinfo(struct sysinfo *);` | `lab3` / `xv6-labs-2026` (`syscall`) | `kernel/sysproc.c`, `kernel/kalloc.c`, `kernel/proc.c` | `sysinfotest` |
-| 32 | `interpose` | `int interpose(int, const char *);` | `lab3`（掩码）+ 补全（白名单/防逃逸/软链接解析） | `kernel/sysproc.c`, `kernel/syscall.c`, `kernel/sysfile.c`, `kernel/fs.c` | `sandbox`, `sbtest` |
+| 32 | `interpose` | `int interpose(uint64 mask, const char *path);`（64 位掩码：第 n 位屏蔽 n 号调用，30–42 也能屏蔽） | `lab3`（掩码）+ 补全（白名单/防逃逸/软链接解析） | `kernel/sysproc.c`, `kernel/syscall.c`, `kernel/sysfile.c`, `kernel/fs.c` | `sandbox`, `sbtest` |
 | 33 | `sigalarm` | `int sigalarm(int, void (*handler)());` | `lab5` (`traps`) | `kernel/sysproc.c`, `kernel/trap.c`, `kernel/proc.c` | `alarmtest`, `alarmextra` |
 | 34 | `sigreturn` | `int sigreturn(void);` | `lab5` (`traps`) | `kernel/sysproc.c`, `kernel/proc.c` | `alarmtest`, `alarmextra` |
 | 35 | `vmprint` | `int vmprint(void);` | `lab4` (`pgtbl`) | `kernel/sysproc.c`, `kernel/vm.c` | `pgtbltest` |
 | 36 | `pgaccess` | `int pgaccess(void *base, int len, void *mask);` | `lab4` (`pgtbl`) | `kernel/sysproc.c` | `pgtbltest`, `pgtblextra` |
 | 37 | `pgpte` | `uint64 pgpte(void *);` | `lab4` (`pgtbl`) | `kernel/stats.c` | `pgtbltest`, `pgtblextra` |
 | 38 | `ksupernpte` | `int ksupernpte(uint64 *, uint64 *);` | `lab4` (`pgtbl`) | `kernel/stats.c` | `pgtbltest`, `pgtblextra` |
-| 39 | `cpupin` | `int cpupin(int);` | `xv6-labs-2026` (`lock`) | `kernel/sysproc.c`, `kernel/sched_orig.c`, `kernel/sched_percpu.c` | `kalloctest` |
+| 39 | `cpupin` | `int cpupin(int);` | `xv6-labs-2026` (`lock`) | `kernel/sysproc.c`, `kernel/sched_core.c`（全局队列策略的兜底）, `kernel/sched_orig.c`, `kernel/sched_percpu.c` | `kalloctest` |
 | 40 | `rwlktest` | `int rwlktest(int);` | `xv6-labs-2026` (`lock`) | `kernel/spinlock.c` | `rwlktest` |
 | 41 | `symlink` | `int symlink(const char *, const char *);` | `lab9` (`fs`) | `kernel/sysfile.c`, `kernel/fs.c` | `symlinktest`, `lab9test`, `ln` |
+| 42 | `kbacktrace` | `int kbacktrace(int);` | 整合时新增（traps lab 的 bttest 原本依赖 `sys_sleep` 中调用 `backtrace()`） | `kernel/sysproc.c`, `kernel/printk.c` | `bttest`（`kbacktrace(0)` 打印回溯并返回帧数；`kbacktrace(1)` 仅在 `make PANICTEST=1` 时故意 panic） |
 
 > 注：`ugetpid()` 不占用系统调用号，它直接读取内核通过 `USYSCALL`（`TRAPFRAME - PGSIZE`）只读映射给用户态的 `struct usyscall` 共享页（见 `user/ulib.c`、`kernel/proc.c`）。
