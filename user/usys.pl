@@ -53,3 +53,5 @@ entry("getpriority");
 entry("trace");
 entry("sysinfo");
 entry("interpose");
+entry("sigalarm");
+entry("sigreturn");

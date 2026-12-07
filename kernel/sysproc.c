@@ -155,3 +155,36 @@ sys_interpose(void)
   p->sandboxed = 1;
   return 0;
 }
+
+uint64
+sys_sigalarm(void)
+{
+  int interval;
+  uint64 handler;
+
+  argint(0, &interval);
+  argaddr(1, &handler);
+  if (interval < 0 || (interval > 0 && handler >= MAXVA))
+    return -1;
+
+  struct proc *p = myproc();
+  p->alarm_interval = interval;
+  p->alarm_handler = handler;
+  p->alarm_ticks = 0;
+  // Do not discard an active backup, even when called inside the handler.
+  return 0;
+}
+
+uint64
+sys_sigreturn(void)
+{
+  struct proc *p = myproc();
+
+  if (!p->alarm_active)
+    return -1;
+  *p->trapframe = p->alarm_saved;
+  p->alarm_active = 0;
+  p->alarm_ticks = 0;
+  // syscall() assigns our return value to p->trapframe->a0 after we return.
+  return p->trapframe->a0;
+}

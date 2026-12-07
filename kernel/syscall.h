@@ -35,3 +35,7 @@
 #define SYS_trace          30
 #define SYS_sysinfo        31
 #define SYS_interpose      32
+
+// traps lab (alarm)
+#define SYS_sigalarm       33
+#define SYS_sigreturn      34

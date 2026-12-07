@@ -134,12 +134,35 @@ printk(char *fmt, ...)
   return 0;
 }
 
+// Walk frame pointers within the current kernel stack page and print return
+// addresses. Frame records stay on the single stack page (fp can equal top).
+void
+backtrace(void)
+{
+  uint64 fp = r_fp();
+  if (fp == 0)
+    return;
+  uint64 bottom = PGROUNDDOWN(fp - 1);
+  uint64 top = bottom + PGSIZE;
+
+  printk("backtrace:\n");
+  while ((fp & 15) == 0 && fp >= bottom + 16 && fp <= top) {
+    uint64 ra = *(uint64 *)(fp - 8);
+    uint64 caller = *(uint64 *)(fp - 16);
+    printk("%p\n", (void *)ra);
+    if (caller <= fp)
+      break;
+    fp = caller;
+  }
+}
+
 void
 panic(char *s)
 {
   panicking = 1;
   printk("panic: ");
   printk("%s\n", s);
+  backtrace();
   panicked = 1; // freeze uart output from other CPUs
   for (;;)
     ;

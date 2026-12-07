@@ -84,8 +84,17 @@ usertrap(void)
 
   // timer interrupt: accounting, and give up the CPU if the
   // scheduling policy says so.
-  if (which_dev == 2)
+  if (which_dev == 2) {
+    // Count only user-mode timer ticks for sigalarm before sched_clock().
+    if (p->alarm_interval > 0 && !p->alarm_active &&
+        ++p->alarm_ticks >= p->alarm_interval) {
+      p->alarm_saved = *p->trapframe;
+      p->alarm_active = 1;
+      p->alarm_ticks = 0;
+      p->trapframe->epc = p->alarm_handler;
+    }
     sched_clock();
+  }
 
   prepare_return();
 

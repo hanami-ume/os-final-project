@@ -102,9 +102,14 @@ struct proc {
   uint64 kstack;               // Virtual address of kernel stack
   uint64 sz;                   // Size of process memory (bytes)
   pagetable_t pagetable;       // User page table
-  struct trapframe *trapframe; // data page for trampoline.S
-  struct context context;      // swtch() here to run process
-  struct file *ofile[NOFILE];  // Open files
+  struct trapframe *trapframe;  // data page for trampoline.S
+  struct context context;       // swtch() here to run process
+  int alarm_interval;           // 0 disables future delivery
+  int alarm_ticks;              // user timer ticks since last delivery/reset
+  uint64 alarm_handler;         // user handler VA
+  int alarm_active;             // 1 while handling an unfinished alarm
+  struct trapframe alarm_saved; // kernel-owned backup of interrupted state
+  struct file *ofile[NOFILE];   // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
   uint64 trace_mask;           // Syscall bitmask for trace()

@@ -122,6 +122,7 @@ allocproc(void)
   return 0;
 
 found:
+  alarmreset(p);
   p->pid = allocpid();
   p->state = USED;
   p->trace_mask = 0;
@@ -179,6 +180,7 @@ freeproc(struct proc *p)
   p->sandbox_mask = 0;
   p->sandboxed = 0;
   p->sandbox_path[0] = 0;
+  alarmreset(p);
   p->state = UNUSED;
 }
 
@@ -320,6 +322,18 @@ kfork(void)
   release(&np->lock);
 
   return pid;
+}
+
+// Reset alarm state (new children do not inherit alarms; exec and slot reuse
+// also discard them). Embedded backup avoids extra allocation/failure paths.
+void
+alarmreset(struct proc *p)
+{
+  p->alarm_interval = 0;
+  p->alarm_ticks = 0;
+  p->alarm_handler = 0;
+  p->alarm_active = 0;
+  memset(&p->alarm_saved, 0, sizeof(p->alarm_saved));
 }
 
 // Count the number of active (non-UNUSED) processes.

@@ -201,6 +201,9 @@ UPROGS=\
 	$U/_sysinfotest\
 	$U/_sandbox\
 	$U/_sbtest\
+	$U/_bttest\
+	$U/_alarmtest\
+	$U/_alarmextra\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

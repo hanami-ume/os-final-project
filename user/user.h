@@ -42,6 +42,8 @@ int sync(void);
 int trace(int);
 int sysinfo(struct sysinfo *);
 int interpose(int, const char *);
+int sigalarm(int, void (*handler)());
+int sigreturn(void);
 
 // ulib.c
 int stat(const char *, struct stat *);
