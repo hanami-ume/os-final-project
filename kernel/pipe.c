@@ -68,6 +68,10 @@ pipeclose(struct pipe *pi, int writable)
   }
   if (pi->readopen == 0 && pi->writeopen == 0) {
     release(&pi->lock);
+    // initlock() registered pi->lock in the lock-statistics table
+    // (spinlock.c, lock lab); take it out before the page is freed, or
+    // statslock() would later read a freed (junk-filled) page.
+    freelock(&pi->lock);
     kfree((char *)pi);
   } else
     release(&pi->lock);
