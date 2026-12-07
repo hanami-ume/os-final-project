@@ -48,6 +48,7 @@ int vmprint(void);
 int pgaccess(void *base, int len, void *mask);
 uint64 pgpte(void *);
 int ksupernpte(uint64 *, uint64 *);
+int cpupin(int);
 
 // ulib.c
 int stat(const char *, struct stat *);
@@ -64,6 +65,7 @@ void *memcpy(void *, const void *, uint);
 char *sbrk(int);
 char *sbrklazy(int);
 int ugetpid(void);
+int statistics(void *, int);
 
 // printf.c
 void fprintf(int, const char *, ...) __attribute__((format(printf, 2, 3)));

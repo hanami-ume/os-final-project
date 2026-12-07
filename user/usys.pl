@@ -59,3 +59,4 @@ entry("vmprint");
 entry("pgaccess");
 entry("pgpte");
 entry("ksupernpte");
+entry("cpupin");

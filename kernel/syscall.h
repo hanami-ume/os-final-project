@@ -45,3 +45,6 @@
 #define SYS_pgaccess       36
 #define SYS_pgpte          37
 #define SYS_ksupernpte     38
+
+// lock lab
+#define SYS_cpupin         39

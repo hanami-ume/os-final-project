@@ -8,12 +8,52 @@
 #include "proc.h"
 #include "defs.h"
 
+#define NLOCK 500
+
+static struct spinlock *locks[NLOCK];
+struct spinlock lock_locks;
+
+void
+freelock(struct spinlock *lk)
+{
+  acquire(&lock_locks);
+  for (int i = 0; i < NLOCK; i++) {
+    if (locks[i] == lk) {
+      locks[i] = 0;
+      break;
+    }
+  }
+  release(&lock_locks);
+}
+
+static void
+findslot(struct spinlock *lk)
+{
+  acquire(&lock_locks);
+  for (int i = 0; i < NLOCK; i++) {
+    if (locks[i] == lk) {
+      release(&lock_locks);
+      return;
+    }
+    if (locks[i] == 0) {
+      locks[i] = lk;
+      release(&lock_locks);
+      return;
+    }
+  }
+  panic("findslot");
+}
+
 void
 initlock(struct spinlock *lk, char *name)
 {
   lk->name = name;
   lk->locked = 0;
   lk->cpu = 0;
+  lk->nts = 0;
+  lk->n = 0;
+  if (lk != &lock_locks)
+    findslot(lk);
 }
 
 // Acquire the lock.
@@ -25,6 +65,8 @@ acquire(struct spinlock *lk)
   if (holding(lk))
     panic("acquire");
 
+  __atomic_fetch_add(&lk->n, 1, __ATOMIC_RELAXED);
+
   // On RISC-V, __atomic_exchange_n turns into an atomic swap:
   //   a5 = 1
   //   s1 = &lk->locked
@@ -35,7 +77,7 @@ acquire(struct spinlock *lk)
   // past this point, to ensure that the critical section's memory
   // references happen strictly after the lock is acquired.
   while (__atomic_exchange_n(&lk->locked, 1, __ATOMIC_ACQUIRE) != 0)
-    ;
+    __atomic_fetch_add(&lk->nts, 1, __ATOMIC_RELAXED);
 
   // Record info about lock acquisition for holding() and debugging.
   lk->cpu = mycpu();
@@ -51,8 +93,11 @@ acquire_count(struct spinlock *lk)
   push_off();
   if (holding(lk))
     panic("acquire_count");
-  while (__atomic_exchange_n(&lk->locked, 1, __ATOMIC_ACQUIRE) != 0)
+  __atomic_fetch_add(&lk->n, 1, __ATOMIC_RELAXED);
+  while (__atomic_exchange_n(&lk->locked, 1, __ATOMIC_ACQUIRE) != 0) {
+    __atomic_fetch_add(&lk->nts, 1, __ATOMIC_RELAXED);
     spins++;
+  }
   lk->cpu = mycpu();
   return spins;
 }
@@ -64,7 +109,9 @@ tryacquire(struct spinlock *lk)
   push_off();
   if (holding(lk))
     panic("tryacquire");
+  __atomic_fetch_add(&lk->n, 1, __ATOMIC_RELAXED);
   if (__atomic_exchange_n(&lk->locked, 1, __ATOMIC_ACQUIRE) != 0) {
+    __atomic_fetch_add(&lk->nts, 1, __ATOMIC_RELAXED);
     pop_off();
     return 0;
   }
@@ -144,4 +191,55 @@ pop_off(void)
   c->noff -= 1;
   if (c->noff == 0 && c->intena)
     intr_on();
+}
+
+static int
+snprint_lock(char *buf, int sz, struct spinlock *lk)
+{
+  int n = 0;
+
+  if (lk->n > 0) {
+    n = snprintf(buf, sz, "lock: %s: #test-and-set %d #acquire() %d\n",
+                 lk->name, lk->nts, lk->n);
+  }
+  return n;
+}
+
+int
+statslock(char *buf, int sz)
+{
+  int n;
+  int tot = 0;
+
+  acquire(&lock_locks);
+  n = snprintf(buf, sz, "--- lock kmem stats\n");
+  for (int i = 0; i < NLOCK; i++) {
+    if (locks[i] == 0)
+      continue;
+    if (strncmp(locks[i]->name, "kmem", strlen("kmem")) == 0) {
+      tot += locks[i]->nts;
+      n += snprint_lock(buf + n, sz - n, locks[i]);
+    }
+  }
+
+  n += snprintf(buf + n, sz - n, "--- top 5 contended locks:\n");
+  int last = 100000000;
+  for (int t = 0; t < 5; t++) {
+    int top = -1;
+    for (int i = 0; i < NLOCK; i++) {
+      if (locks[i] == 0)
+        continue;
+      if (locks[i]->nts < last &&
+          (top < 0 || locks[i]->nts > locks[top]->nts)) {
+        top = i;
+      }
+    }
+    if (top < 0)
+      break;
+    n += snprint_lock(buf + n, sz - n, locks[top]);
+    last = locks[top]->nts;
+  }
+  n += snprintf(buf + n, sz - n, "tot= %d\n", tot);
+  release(&lock_locks);
+  return n;
 }

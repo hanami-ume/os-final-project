@@ -123,6 +123,7 @@ allocproc(void)
 
 found:
   alarmreset(p);
+  p->pincpu = 0;
   p->pid = allocpid();
   p->state = USED;
   p->trace_mask = 0;
@@ -192,6 +193,7 @@ freeproc(struct proc *p)
   p->sandbox_mask = 0;
   p->sandboxed = 0;
   p->sandbox_path[0] = 0;
+  p->pincpu = 0;
   alarmreset(p);
   p->state = UNUSED;
 }

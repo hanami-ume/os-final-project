@@ -244,3 +244,24 @@ sys_pgaccess(void)
   sfence_vma();
   return copyout(p->pagetable, p->sz, out, (char *)bits, nbytes);
 }
+
+uint64
+sys_cpupin(void)
+{
+  struct proc *p = myproc();
+  int cpu;
+
+  argint(0, &cpu);
+  if (cpu < 0 || cpu >= NCPU)
+    return -1;
+  int n = sched_ncpu();
+  if (n < 1)
+    n = 1;
+  struct cpu *target = &cpus[cpu % n];
+  acquire(&p->lock);
+  p->pincpu = target;
+  release(&p->lock);
+  if (mycpu() != target)
+    sched_yield(1); // ENQ_YIELD
+  return 0;
+}

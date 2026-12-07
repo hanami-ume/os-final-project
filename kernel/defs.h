@@ -111,6 +111,8 @@ void            alarmreset(struct proc*);
 // sched_core.c
 void            sched_init(void);
 void            sched_cpu_online(void);
+int             sched_ncpu(void);
+void            sched_yield(int);
 
 // swtch.S
 void            swtch(struct context*, struct context*);
@@ -124,6 +126,13 @@ void            push_off(void);
 void            pop_off(void);
 uint64          acquire_count(struct spinlock*);
 int             tryacquire(struct spinlock*);
+void            freelock(struct spinlock*);
+
+// sprintf.c
+int             snprintf(char*, unsigned long, const char*, ...);
+
+// stats.c
+void            statsinit(void);
 
 // sleeplock.c
 void            acquiresleep(struct sleeplock*);

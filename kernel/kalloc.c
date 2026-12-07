@@ -18,15 +18,22 @@ struct run {
   struct run *next;
 };
 
+// Per-CPU freelist allocator (lab7) with two-pass cross-CPU page stealing.
+// Each CPU owns an isolated cache-line-aligned freelist and free-page count.
+// At most one kmem[i].lock is ever held at once to prevent steal deadlocks.
+#define LOCAL_RESERVE 8
+
 struct {
   struct spinlock lock;
   struct run *freelist;
-} kmem;
+  uint nfree;
+} __attribute__((aligned(64))) kmem[NCPU];
 
 void
 kinit()
 {
-  initlock(&kmem.lock, "kmem");
+  for (int i = 0; i < NCPU; i++)
+    initlock(&kmem[i].lock, "kmem");
   freerange(end, (void *)PHYSTOP);
 }
 
@@ -40,9 +47,7 @@ freerange(void *pa_start, void *pa_end)
 }
 
 // Free the page of physical memory pointed at by pa,
-// which normally should have been returned by a
-// call to kalloc().  (The exception is when
-// initializing the allocator; see kinit above.)
+// returning it to the current CPU's freelist.
 void
 kfree(void *pa)
 {
@@ -56,41 +61,84 @@ kfree(void *pa)
 
   r = (struct run *)pa;
 
-  acquire(&kmem.lock);
-  r->next = kmem.freelist;
-  kmem.freelist = r;
-  release(&kmem.lock);
+  push_off();
+  int id = cpuid();
+  acquire(&kmem[id].lock);
+  r->next = kmem[id].freelist;
+  kmem[id].freelist = r;
+  __atomic_store_n(&kmem[id].nfree, kmem[id].nfree + 1, __ATOMIC_RELAXED);
+  release(&kmem[id].lock);
+  pop_off();
 }
 
-// Allocate one 4096-byte page of physical memory.
-// Returns a pointer that the kernel can use.
-// Returns 0 if the memory cannot be allocated.
+// Allocate one 4096-byte page of physical memory from the local CPU freelist,
+// or steal excess pages from another CPU if local is empty.
 void *
 kalloc(void)
 {
   struct run *r;
 
-  acquire(&kmem.lock);
-  r = kmem.freelist;
-  if (r)
-    kmem.freelist = r->next;
-  release(&kmem.lock);
+  push_off();
+  int id = cpuid();
+  acquire(&kmem[id].lock);
+  r = kmem[id].freelist;
+  if (r) {
+    kmem[id].freelist = r->next;
+    __atomic_store_n(&kmem[id].nfree, kmem[id].nfree - 1, __ATOMIC_RELAXED);
+  }
+  release(&kmem[id].lock);
+
+  // Pass 0 leaves LOCAL_RESERVE pages on the donor; pass 1 drains last pages.
+  for (int pass = 0; !r && pass < 2; pass++) {
+    uint reserve = pass == 0 ? LOCAL_RESERVE : 0;
+    for (int offset = 1; !r && offset < NCPU; offset++) {
+      int donor = (id + offset) % NCPU;
+      if (__atomic_load_n(&kmem[donor].nfree, __ATOMIC_RELAXED) <= reserve)
+        continue;
+      acquire(&kmem[donor].lock);
+      uint available = __atomic_load_n(&kmem[donor].nfree, __ATOMIC_RELAXED);
+      uint count = 0;
+      if (available > reserve) {
+        count = available - reserve;
+        if (reserve) {
+          // Walk only the short retained prefix, not the stolen batch.
+          struct run *last = kmem[donor].freelist;
+          for (uint n = 1; n < reserve; n++)
+            last = last->next;
+          r = last->next;
+          last->next = 0;
+        } else {
+          r = kmem[donor].freelist;
+          kmem[donor].freelist = 0;
+        }
+        __atomic_store_n(&kmem[donor].nfree, reserve, __ATOMIC_RELAXED);
+      }
+      release(&kmem[donor].lock);
+      if (r) {
+        acquire(&kmem[id].lock);
+        kmem[id].freelist = r->next;
+        __atomic_store_n(&kmem[id].nfree, count - 1, __ATOMIC_RELAXED);
+        release(&kmem[id].lock);
+      }
+    }
+  }
+  pop_off();
 
   if (r)
     memset((char *)r, 5, PGSIZE); // fill with junk
   return (void *)r;
 }
 
-// Return the amount of free physical memory in bytes.
+// Return the amount of free physical memory in bytes across all CPUs.
 uint64
 freemem(void)
 {
-  uint64 bytes = 0;
-  struct run *r;
+  uint64 pages = 0;
 
-  acquire(&kmem.lock);
-  for (r = kmem.freelist; r; r = r->next)
-    bytes += PGSIZE;
-  release(&kmem.lock);
-  return bytes;
+  for (int i = 0; i < NCPU; i++) {
+    acquire(&kmem[i].lock);
+    pages += kmem[i].nfree;
+    release(&kmem[i].lock);
+  }
+  return pages * PGSIZE;
 }

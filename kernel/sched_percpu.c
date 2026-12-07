@@ -208,7 +208,9 @@ percpu_enqueue(struct proc *p, int flags)
 {
   int cpu;
 
-  if (flags == ENQ_NEW)
+  if (p->pincpu)
+    cpu = p->pincpu - cpus;
+  else if (flags == ENQ_NEW)
     cpu = least_loaded();
   else if (flags == ENQ_WAKEUP)
     cpu = PCPU_AFFINITY && p->acct.last_cpu >= 0 ? p->acct.last_cpu
@@ -295,10 +297,15 @@ percpu_steal(int thief, int *victim)
   rq_lock(&rq->lock);
   int k = best_level(rq->nonempty);
   if (k < NLEVEL) {
-    p = rq->tail[k];
-    q_remove(rq, p);
-    p->se.on_rq = 0;
-    *victim = v;
+    struct proc *cand = rq->tail[k];
+    while (cand && cand->pincpu)
+      cand = cand->se.rq_prev;
+    if (cand) {
+      p = cand;
+      q_remove(rq, p);
+      p->se.on_rq = 0;
+      *victim = v;
+    }
   }
   rq_unlock(&rq->lock);
   return p;

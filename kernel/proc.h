@@ -117,6 +117,7 @@ struct proc {
   uint64 sandbox_mask;         // Syscall bitmask blocked by sandbox
   int sandboxed;               // Non-zero once interpose() confined proc
   char sandbox_path[MAXPATH];  // Whitelisted path ("-" means none)
+  struct cpu *pincpu;          // If non-zero, pinned CPU for cpupin()
 
   // p->lock must be held when using these:
   struct sched_entity se; // scheduling policy fields (sched.h)
