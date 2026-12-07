@@ -60,3 +60,4 @@ entry("pgaccess");
 entry("pgpte");
 entry("ksupernpte");
 entry("cpupin");
+entry("rwlktest");

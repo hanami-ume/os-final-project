@@ -120,6 +120,7 @@ extern uint64 sys_pgaccess(void);
 extern uint64 sys_pgpte(void);
 extern uint64 sys_ksupernpte(void);
 extern uint64 sys_cpupin(void);
+extern uint64 sys_rwlktest(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -164,6 +165,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_pgpte]       = sys_pgpte,
   [SYS_ksupernpte]  = sys_ksupernpte,
   [SYS_cpupin]      = sys_cpupin,
+  [SYS_rwlktest]    = sys_rwlktest,
   // clang-format on
 };
 
@@ -208,6 +210,7 @@ static char *syscall_names[] = {
   [SYS_pgpte]          = "pgpte",
   [SYS_ksupernpte]     = "ksupernpte",
   [SYS_cpupin]         = "cpupin",
+  [SYS_rwlktest]       = "rwlktest",
   // clang-format on
 };
 

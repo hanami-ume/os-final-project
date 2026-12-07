@@ -243,3 +243,355 @@ statslock(char *buf, int sz)
   release(&lock_locks);
   return n;
 }
+
+// Writer-preferring reader-writer spinlock (lab7).
+// Readers check rwlk->writers before and after incrementing rwlk->readers so
+// they never sneak ahead of a waiting writer. Not safe in interrupt context.
+static void
+read_acquire_inner(struct rwspinlock *rwlk)
+{
+  for (;;) {
+    while (__atomic_load_n(&rwlk->writers, __ATOMIC_SEQ_CST) != 0)
+      ;
+    __atomic_fetch_add(&rwlk->readers, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&rwlk->writers, __ATOMIC_SEQ_CST) == 0)
+      return;
+    __atomic_fetch_sub(&rwlk->readers, 1, __ATOMIC_SEQ_CST);
+  }
+}
+
+static void
+read_release_inner(struct rwspinlock *rwlk)
+{
+  __atomic_fetch_sub(&rwlk->readers, 1, __ATOMIC_SEQ_CST);
+}
+
+static void
+write_acquire_inner(struct rwspinlock *rwlk)
+{
+  __atomic_fetch_add(&rwlk->writers, 1, __ATOMIC_SEQ_CST);
+  uint expected;
+  do {
+    expected = 0;
+  } while (!__atomic_compare_exchange_n(&rwlk->writer, &expected, 1, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+  while (__atomic_load_n(&rwlk->readers, __ATOMIC_SEQ_CST) != 0)
+    ;
+}
+
+static void
+write_release_inner(struct rwspinlock *rwlk)
+{
+  __atomic_store_n(&rwlk->writer, 0, __ATOMIC_SEQ_CST);
+  __atomic_fetch_sub(&rwlk->writers, 1, __ATOMIC_SEQ_CST);
+}
+
+void
+initrwlock(struct rwspinlock *rwlk)
+{
+  __atomic_store_n(&rwlk->readers, 0, __ATOMIC_SEQ_CST);
+  __atomic_store_n(&rwlk->writers, 0, __ATOMIC_SEQ_CST);
+  __atomic_store_n(&rwlk->writer, 0, __ATOMIC_SEQ_CST);
+}
+
+void
+read_acquire(struct rwspinlock *rwlk)
+{
+  push_off();
+  read_acquire_inner(rwlk);
+}
+
+void
+read_release(struct rwspinlock *rwlk)
+{
+  read_release_inner(rwlk);
+  pop_off();
+}
+
+void
+write_acquire(struct rwspinlock *rwlk)
+{
+  push_off();
+  write_acquire_inner(rwlk);
+}
+
+void
+write_release(struct rwspinlock *rwlk)
+{
+  write_release_inner(rwlk);
+  pop_off();
+}
+
+// Kernel-side rwspinlock test suite (ported from xv6-labs-2026 lock branch).
+static uint barrier;
+
+static void
+rwspinlock_test_step(uint step, const char *msg)
+{
+  const uint ncpu = 4;
+
+  __atomic_fetch_add(&barrier, 1, __ATOMIC_ACQ_REL);
+  while (__atomic_load_n(&barrier, __ATOMIC_RELAXED) < ncpu * step) {
+    // spin
+  }
+
+  if (cpuid() == 0) {
+    printk("rwspinlock_test: step %d: %s\n", step, msg);
+  }
+}
+
+static uint
+delay(void)
+{
+  static uint v;
+  for (int i = 0; i < 10000; i++) {
+    __atomic_fetch_add(&v, 1, __ATOMIC_RELAXED);
+  }
+  return __atomic_load_n(&v, __ATOMIC_RELAXED);
+}
+
+static void
+long_delay(void)
+{
+  for (int i = 0; i < 10; i++) {
+    delay();
+  }
+}
+
+uint64
+sys_rwlktest(void)
+{
+  int resetflag;
+  int r = 0;
+  int step = 0;
+
+  if (sched_ncpu() < 4)
+    return -1;
+
+  argint(0, &resetflag);
+  if (resetflag == 1) {
+    __atomic_store_n(&barrier, 0, __ATOMIC_SEQ_CST);
+    return 0;
+  }
+
+  push_off();
+  int id = cpuid();
+
+  rwspinlock_test_step(++step, "initrwlock");
+
+  static struct rwspinlock l;
+  if (id == 0) {
+    initrwlock(&l);
+  }
+
+  rwspinlock_test_step(++step, "concurrent read_acquire");
+
+  for (int i = 0; i < 1000000; i++)
+    read_acquire(&l);
+
+  rwspinlock_test_step(++step, "concurrent read_release");
+
+  for (int i = 0; i < 1000000; i++)
+    read_release(&l);
+
+  rwspinlock_test_step(++step, "wait-free read acquire/release");
+
+  if (id == 0 || id == 1) {
+    int buddy = id + 2;
+    int preempted = 0;
+
+    for (int i = 0; i < 1000000; i++) {
+      preempted = !preempted;
+
+      *(uint32 *)(CLINT(buddy)) = preempted;
+      read_acquire(&l);
+      read_release(&l);
+    }
+
+    preempted = 0;
+    *(uint32 *)(CLINT(buddy)) = preempted;
+  } else {
+    for (int i = 0; i < 1000000; i++) {
+      read_acquire(&l);
+      read_release(&l);
+    }
+  }
+
+  rwspinlock_test_step(++step, "prepare read_acquire for writer priority test");
+
+  if (id == 1) {
+    for (int i = 0; i < 30; i++) {
+      read_acquire(&l);
+    }
+  }
+
+  rwspinlock_test_step(++step, "writer priority test");
+
+  static uint flag;
+  if (id == 0) {
+    write_acquire(&l);
+    __atomic_store_n(&flag, 1, __ATOMIC_RELAXED);
+    write_release(&l);
+  }
+
+  if (id == 1) {
+    delay();
+    for (int i = 0; i < 10; i++) {
+      read_release(&l);
+    }
+    delay();
+    for (int i = 0; i < 10; i++) {
+      read_release(&l);
+    }
+    delay();
+    for (int i = 0; i < 10; i++) {
+      read_release(&l);
+    }
+  }
+
+  if (id == 2) {
+    delay();
+    read_acquire(&l);
+    uint f = __atomic_load_n(&flag, __ATOMIC_RELAXED);
+    if (f == 0) {
+      printk("rwspinlock_test: reader sneaked ahead of waiting writer\n");
+      r = -1;
+    }
+    read_release(&l);
+  }
+
+  rwspinlock_test_step(++step, "checking for concurrent readers/writers");
+
+  static uint v;
+  if (id == 0) {
+    uint maxwv = 0;
+    for (int i = 0; i < 1000000; i++) {
+      write_acquire(&l);
+      uint x = __atomic_add_fetch(&v, 1, __ATOMIC_ACQ_REL);
+      if (x > maxwv) {
+        maxwv = x;
+      }
+      uint y = __atomic_fetch_sub(&v, 1, __ATOMIC_ACQ_REL);
+      if (y > maxwv) {
+        maxwv = y;
+      }
+      write_release(&l);
+    }
+    if (maxwv > 1) {
+      printk("rwspinlock_test: cpu %d saw concurrent reads/writes: %d\n", id,
+             maxwv);
+      r = -1;
+    }
+  } else {
+    uint maxrv = 0;
+    for (int i = 0; i < 1000000; i++) {
+      read_acquire(&l);
+      uint x = __atomic_add_fetch(&v, 1, __ATOMIC_ACQ_REL);
+      if (x > maxrv) {
+        maxrv = x;
+      }
+      uint y = __atomic_fetch_sub(&v, 1, __ATOMIC_ACQ_REL);
+      if (y > maxrv) {
+        maxrv = y;
+      }
+      read_release(&l);
+    }
+    if (maxrv < 2) {
+      printk("rwspinlock_test: cpu %d never saw concurrent reads: %d\n", id,
+             maxrv);
+      r = -1;
+    }
+  }
+
+  rwspinlock_test_step(++step, "checking for concurrent writers");
+
+  uint maxwv = 0;
+  for (int i = 0; i < 1000000; i++) {
+    write_acquire(&l);
+    uint x = __atomic_add_fetch(&v, 1, __ATOMIC_ACQ_REL);
+    if (x > maxwv) {
+      maxwv = x;
+    }
+    uint y = __atomic_fetch_sub(&v, 1, __ATOMIC_ACQ_REL);
+    if (y > maxwv) {
+      maxwv = y;
+    }
+    write_release(&l);
+  }
+  if (maxwv > 1) {
+    printk("rwspinlock_test: cpu %d saw concurrent writes: %d\n", id, maxwv);
+    r = -1;
+  }
+
+  rwspinlock_test_step(++step, "acquiring multiple locks");
+
+  struct rwspinlock l2;
+  initrwlock(&l2);
+  write_acquire(&l2);
+  read_acquire(&l);
+
+  rwspinlock_test_step(++step, "releasing multiple locks");
+
+  write_release(&l2);
+  read_release(&l);
+
+  for (int i = 0; i < 10; i++) {
+    rwspinlock_test_step(
+        ++step, "prepare read_acquire for multiple writer priority test");
+
+    static uint writer_count;
+    if (id == 3) {
+      writer_count = 0;
+      read_acquire(&l);
+      read_acquire(&l);
+    }
+
+    rwspinlock_test_step(++step, "multiple writer priority test");
+
+    if (id == 0 || id == 1) {
+      write_acquire(&l);
+      writer_count++;
+      delay();
+      write_release(&l);
+    }
+
+    if (id == 2) {
+      long_delay();
+      read_acquire(&l);
+      if (writer_count == 0) {
+        printk(
+            "rwspinlock_test: reader sneaked ahead of both waiting writers\n");
+        r = -1;
+      }
+      delay();
+      delay();
+      delay();
+      read_release(&l);
+    }
+
+    if (id == 3) {
+      delay();
+      read_release(&l);
+      delay();
+      read_release(&l);
+
+      long_delay();
+      long_delay();
+
+      read_acquire(&l);
+      if (writer_count != 2) {
+        printk(
+            "rwspinlock_test: reader sneaked ahead of second waiting writer\n");
+        r = -1;
+      }
+      read_release(&l);
+    }
+  }
+
+  rwspinlock_test_step(++step, "done");
+
+  printk("rwspinlock_test(%d): %d\n", id, r);
+  pop_off();
+
+  return r;
+}

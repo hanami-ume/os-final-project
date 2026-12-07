@@ -6,6 +6,7 @@ struct inode;
 struct pipe;
 struct proc;
 struct spinlock;
+struct rwspinlock;
 struct sleeplock;
 struct stat;
 struct superblock;
@@ -129,6 +130,11 @@ void            pop_off(void);
 uint64          acquire_count(struct spinlock*);
 int             tryacquire(struct spinlock*);
 void            freelock(struct spinlock*);
+void            initrwlock(struct rwspinlock*);
+void            read_acquire(struct rwspinlock*);
+void            read_release(struct rwspinlock*);
+void            write_acquire(struct rwspinlock*);
+void            write_release(struct rwspinlock*);
 
 // sprintf.c
 int             snprintf(char*, unsigned long, const char*, ...);

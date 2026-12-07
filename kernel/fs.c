@@ -175,8 +175,11 @@ bfree(int dev, uint b)
 // dev, and inum.  One must hold ip->lock in order to
 // read or write that inode's ip->valid, ip->size, ip->type, &c.
 
+// Inode table protected by rwspinlock: lookups (iget cache hit, idup, non-last
+// iput) run concurrently under read_acquire using atomic ref updates, while
+// slot allocation and last-ref reclamation take write_acquire.
 struct {
-  struct spinlock lock;
+  struct rwspinlock lock;
   struct inode inode[NINODE];
 } itable;
 
@@ -185,7 +188,7 @@ iinit()
 {
   int i = 0;
 
-  initlock(&itable.lock, "itable");
+  initrwlock(&itable.lock);
   for (i = 0; i < NINODE; i++) {
     initsleeplock(&itable.inode[i].lock, "inode");
   }
@@ -250,30 +253,42 @@ iget(uint dev, uint inum)
 {
   struct inode *ip, *empty;
 
-  acquire(&itable.lock);
+  // Fast path: scan under read lock; atomic ref increment prevents freeing
+  // because iput() must hold write_acquire before dropping ref from 1 to 0.
+  read_acquire(&itable.lock);
+  for (ip = &itable.inode[0]; ip < &itable.inode[NINODE]; ip++) {
+    if (__atomic_load_n(&ip->ref, __ATOMIC_ACQUIRE) > 0 && ip->dev == dev &&
+        ip->inum == inum) {
+      __atomic_fetch_add(&ip->ref, 1, __ATOMIC_ACQ_REL);
+      read_release(&itable.lock);
+      return ip;
+    }
+  }
+  read_release(&itable.lock);
 
-  // Is the inode already in the table?
+  // Miss: acquire write lock and re-scan in case a concurrent writer inserted
+  // (dev, inum) while we released the read lock.
+  write_acquire(&itable.lock);
   empty = 0;
   for (ip = &itable.inode[0]; ip < &itable.inode[NINODE]; ip++) {
     if (ip->ref > 0 && ip->dev == dev && ip->inum == inum) {
-      ip->ref++;
-      release(&itable.lock);
+      __atomic_fetch_add(&ip->ref, 1, __ATOMIC_ACQ_REL);
+      write_release(&itable.lock);
       return ip;
     }
-    if (empty == 0 && ip->ref == 0) // Remember empty slot.
+    if (empty == 0 && ip->ref == 0)
       empty = ip;
   }
 
-  // Recycle an inode entry.
   if (empty == 0)
     panic("iget: no inodes");
 
   ip = empty;
   ip->dev = dev;
   ip->inum = inum;
-  ip->ref = 1;
+  __atomic_store_n(&ip->ref, 1, __ATOMIC_RELEASE);
   ip->valid = 0;
-  release(&itable.lock);
+  write_release(&itable.lock);
 
   return ip;
 }
@@ -283,9 +298,9 @@ iget(uint dev, uint inum)
 struct inode *
 idup(struct inode *ip)
 {
-  acquire(&itable.lock);
-  ip->ref++;
-  release(&itable.lock);
+  read_acquire(&itable.lock);
+  __atomic_fetch_add(&ip->ref, 1, __ATOMIC_ACQ_REL);
+  read_release(&itable.lock);
   return ip;
 }
 
@@ -297,7 +312,7 @@ ilock(struct inode *ip)
   struct buf *bp;
   struct dinode *dip;
 
-  if (ip == 0 || ip->ref < 1)
+  if (ip == 0 || __atomic_load_n(&ip->ref, __ATOMIC_ACQUIRE) < 1)
     panic("ilock");
 
   acquiresleep(&ip->lock);
@@ -322,7 +337,8 @@ ilock(struct inode *ip)
 void
 iunlock(struct inode *ip)
 {
-  if (ip == 0 || !holdingsleep(&ip->lock) || ip->ref < 1)
+  if (ip == 0 || !holdingsleep(&ip->lock) ||
+      __atomic_load_n(&ip->ref, __ATOMIC_ACQUIRE) < 1)
     panic("iunlock");
 
   releasesleep(&ip->lock);
@@ -349,29 +365,44 @@ ifree(uint dev, uint inum)
 void
 iput(struct inode *ip)
 {
-  acquire(&itable.lock);
+  // Non-last reference can be dropped concurrently under the read lock.
+  read_acquire(&itable.lock);
+  for (;;) {
+    int r = __atomic_load_n(&ip->ref, __ATOMIC_ACQUIRE);
+    if (r <= 1)
+      break;
+    if (__atomic_compare_exchange_n(&ip->ref, &r, r - 1, 0, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_RELAXED)) {
+      read_release(&itable.lock);
+      return;
+    }
+  }
+  read_release(&itable.lock);
 
-  // Last reference of an unlinked inode?  Capture dev/inum before ref--,
-  // since once ref hits 0, ip may be recycled by a concurrent iget()
-  // for a different inum.
-  int last = (ip->ref == 1 && ip->valid && ip->nlink == 0);
+  // Potentially dropping the last reference: acquire write lock and re-check.
+  write_acquire(&itable.lock);
+
+  // Last reference of an unlinked inode? Capture dev/inum before ref--,
+  // since once ref hits 0, ip may be recycled by a concurrent iget().
+  int last = (__atomic_load_n(&ip->ref, __ATOMIC_ACQUIRE) == 1 && ip->valid &&
+              ip->nlink == 0);
   uint dev = ip->dev, inum = ip->inum;
 
   if (last) {
     // ip->ref == 1 means no other process can have ip locked.
     acquiresleep(&ip->lock);
-    release(&itable.lock);
+    write_release(&itable.lock);
 
     itrunc(ip); // free the data blocks (type stays nonzero on disk)
     ip->valid = 0;
 
     releasesleep(&ip->lock);
 
-    acquire(&itable.lock);
+    write_acquire(&itable.lock);
   }
 
-  ip->ref--;
-  release(&itable.lock);
+  __atomic_sub_fetch(&ip->ref, 1, __ATOMIC_ACQ_REL);
+  write_release(&itable.lock);
 
   if (last)
     ifree(dev, inum); // now clear type on disk: inum becomes allocatable
