@@ -121,15 +121,18 @@
 ### 4.3 复核时的测试结果（Linux 沙箱，4 核）
 
 - 编译：默认、`SCHED=percpu`、`SUPERPAGE=0`、`PANICTEST=1` 均通过（`-Werror`）。
-- `./grade-lab-integrate`：**32/32**。
-- `./grade-lab-sched`：见下方"调度回归"一行（复核修改了 `sched_core.c`、`sched_percpu.c`）。
-- usertests：交给本地（单项 > 90s 的测试较多，见 4.4）。
+- `./grade-lab-sched`：**218/218**（复核修改了 `sched_core.c`、`sched_percpu.c`，调度测试全部保持通过；全套约 13 分钟）。
+- `./grade-lab-integrate`：**32/32**（逐套跑过；全套连跑一次约 5 分钟，其中 `rwlktest` 在 percpu/4 核下出现过 1 次 `3/4`）。
+- `rwlktest` 失败率：`CPUS=4` 下 orig、percpu 各单独连跑 10 次，**20/20** 通过；连同上面那 1 次失败，约 1/33。失败都出现在 step 6（写者优先测试），这一步靠 `delay()` 忙等制造时序，宿主机负载高时偶发，与本仓库的读写锁实现无关的可能性大，但未定位到具体原因。
+- `./test-xv6.py copyin`（单项 usertests）通过；`./test-xv6.py --test-timeout 5 writebig` 在 5 秒时报 `FAIL: test writebig ran longer than 5s`，单项超时机制有效。
+- 每个提交都能单独编译（`make kernel/kernel fs.img`）。
+- usertests 全集交给本地（单项 > 90s 的测试较多，见 4.4）。
 
 ### 4.4 需要在本地完成的长测试
 
 | 命令 | 说明 |
 |---|---|
-| `./test-xv6.py usertests` | 完整 usertests，含 `writebig`、`bigdir`、`manywrites`、`diskfull` 等（单项可能几分钟到几十分钟） |
+| `./test-xv6.py usertests` | 完整 usertests，含 `writebig`、`bigdir`、`manywrites`、`diskfull` 等。参考：沙箱里（4 核，同时在编译）`writebig` 约 9.5 分钟，`diskfull` 超过 20 分钟仍未结束（被中止），所以单项上限默认 1800s，机器慢可加 `--test-timeout 3600` |
 | `./grade-lab-sched -p percpu --usertests` | percpu 下 1 核、3 核 usertests |
 | `./grade-lab-integrate --slow` | bigfile |
 | `for i in $(seq 20); do ./grade-lab-integrate cpu4; done` | rwlktest 失败率统计 |
