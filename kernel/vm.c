@@ -597,3 +597,15 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+
+// Is va a user page that is shared copy-on-write? usertrap() uses this to
+// tell a COW write fault that failed only for lack of memory (worth waiting
+// for) from a fault on an address that is simply invalid.
+int
+iscowpage(pagetable_t pagetable, uint64 va)
+{
+  if (va >= MAXVA)
+    return 0;
+  pte_t *pte = walk(pagetable, PGROUNDDOWN(va), 0);
+  return pte && (*pte & (PTE_V | PTE_U | PTE_COW)) == (PTE_V | PTE_U | PTE_COW);
+}

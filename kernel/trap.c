@@ -30,6 +30,31 @@ trapinithart(void)
   w_stvec((uint64)kernelvec);
 }
 
+// A store to a copy-on-write page needs a fresh page. Without COW, fork()
+// copied everything up front and simply failed when memory was short; with
+// COW the copy happens later, at an arbitrary store (often to the stack
+// right after fork returns). Killing the process the moment kalloc() fails
+// turns a transient shortage (another process briefly holding all free
+// memory, as kalloctest test3 does) into a crash. So give other processes
+// up to COW_WAIT_TICKS ticks to free memory, retrying after each yield().
+// Only from usertrap(): no locks are held here, unlike copyout(), which
+// can run under a spinlock (piperead) and must fail at once instead.
+#define COW_WAIT_TICKS 20
+
+static int
+cow_wait(struct proc *p, uint64 va)
+{
+  if (!iscowpage(p->pagetable, va))
+    return 0;
+  uint start = ticks;
+  while (ticks - start < COW_WAIT_TICKS && !killed(p)) {
+    yield();
+    if (vmfault(p->pagetable, p->sz, va, 0) != 0)
+      return 1;
+  }
+  return 0;
+}
+
 //
 // handle an interrupt, exception, or system call from user space.
 // called from, and returns to, trampoline.S
@@ -73,6 +98,8 @@ usertrap(void)
              vmfault(p->pagetable, p->sz, r_stval(),
                      (r_scause() == 13) ? 1 : 0) != 0) {
     // Lazy allocation or COW fault repaired; retry faulting instruction.
+  } else if (r_scause() == 15 && cow_wait(p, r_stval())) {
+    // COW copy succeeded after waiting for memory; retry the instruction.
   } else {
     printk("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
     printk("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());
