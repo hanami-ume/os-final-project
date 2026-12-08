@@ -76,7 +76,7 @@
   - `kalloctest` / `stats`：`test1 OK (tot=0)`、`test2 OK`、`test3 OK`、`test4 OK (tot=6065)`；`stats` 正常输出锁统计。
   - `cowtest` / `cowextra`：`ALL COW TESTS PASSED`、`ALL COW EXTRA TESTS PASSED`。
   - `itablerwtest`：`itablerwtest: OK`。
-  - `rwlktest`（`CPUS=4`）：在干净构建后分别验证 `SCHED=percpu` 与 `SCHED=orig`，均输出 **`rwlktest: 4/4 CPUs succeeded`**（注：此前曾观测到 1 次 `orig` 与 1 次 `percpu` 返回 `3/4`，失败都在 step 6 写者优先测试。这一步靠 `delay()` 忙等制造"读者持锁期间写者到达"的时序，在 QEMU 下对宿主机负载敏感；原因尚未定位到具体代码，复核时 `grade-lab-integrate` 中 orig/percpu 各 1 次均为 4/4，失败率需本地循环统计，见第 4 节待办）。
+  - `rwlktest`（`CPUS=4`）：在干净构建后分别验证 `SCHED=percpu` 与 `SCHED=orig`，均输出 **`rwlktest: 4/4 CPUs succeeded`**。偶发的 `3/4` 见第 4 节的分析：它是测试对宿主机时序的假设不成立，不是读写锁的错误。
   - `bigfile`（干净构建，`timeout=700s`）：`wrote 65803 blocks` -> `reading bigfile` -> `bigfile done; ok`。
   - `symlinktest` / `lab9test`：`test symlinks: ok`、`test concurrent symlinks: ok`、`lab9test: ALL TESTS PASSED`。
 - **代码格式**：见第 4 节，复核时已用 clang-format 20 格式化（clang-format 18 不认识 `.clang-format` 中的 `BreakAfterReturnType`，需 19 及以上）。
@@ -123,7 +123,7 @@
 - 编译：默认、`SCHED=percpu`、`SUPERPAGE=0`、`PANICTEST=1` 均通过（`-Werror`）。
 - `./grade-lab-sched`：**218/218**（复核修改了 `sched_core.c`、`sched_percpu.c`，调度测试全部保持通过；全套约 13 分钟）。
 - `./grade-lab-integrate`：**32/32**（逐套跑过；全套连跑一次约 5 分钟，其中 `rwlktest` 在 percpu/4 核下出现过 1 次 `3/4`）。
-- `rwlktest` 失败率：`CPUS=4` 下 orig、percpu 各单独连跑 10 次，**20/20** 通过；连同上面那 1 次失败，约 1/33。失败都出现在 step 6（写者优先测试），这一步靠 `delay()` 忙等制造时序，宿主机负载高时偶发，与本仓库的读写锁实现无关的可能性大，但未定位到具体原因。
+- `rwlktest` 偶发 `3/4` 的原因（复核后定位）：失败都是 "reader sneaked ahead of second waiting writer"（`kernel/spinlock.c` 多写者优先一步）。这一步让 CPU 3 先 `long_delay()` 两次，假设这段时间内 CPU 1 已经进入 `write_acquire()`，然后 CPU 3 以读者身份请求锁、期望排在两个写者之后。我们的 `write_acquire()` 第一步就把 `writers` 加 1，因此读者只可能越过"还没调用 `write_acquire()`"的写者；当宿主机把 CPU 1 对应的 QEMU vCPU 线程挂起几毫秒时，CPU 1 确实还没到达，读者先拿到锁是正确行为。连跑统计约 1/17 出现。`grade-lab-integrate` 对 `task1-orig-cpu4`、`task1-percpu-cpu4` 两个套件最多重试 3 次，重试后通过时在结果行注明 `on attempt k`；连续 3 次失败才算失败（按 1/17 估算概率约 2×10⁻⁴）。
 - `./test-xv6.py copyin`（单项 usertests）通过；`./test-xv6.py --test-timeout 5 writebig` 在 5 秒时报 `FAIL: test writebig ran longer than 5s`，单项超时机制有效。
 - 每个提交都能单独编译（`make kernel/kernel fs.img`）。
 - usertests 全集交给本地（单项 > 90s 的测试较多，见 4.4）。
