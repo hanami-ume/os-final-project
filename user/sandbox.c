@@ -12,37 +12,6 @@ usage(char *s)
   exit(1);
 }
 
-// Parse a decimal or 0x-prefixed hexadecimal 64-bit mask. atoi() returns
-// an int, which cannot express bits 32..63 (system calls numbered >= 32).
-// Returns 0 on success, -1 on a malformed number.
-static int
-parsemask(const char *s, uint64 *out)
-{
-  uint64 v = 0;
-  int base = 10;
-
-  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-    base = 16;
-    s += 2;
-  }
-  if (*s == 0)
-    return -1;
-  for (; *s; s++) {
-    int d;
-    if (*s >= '0' && *s <= '9')
-      d = *s - '0';
-    else if (base == 16 && *s >= 'a' && *s <= 'f')
-      d = *s - 'a' + 10;
-    else if (base == 16 && *s >= 'A' && *s <= 'F')
-      d = *s - 'A' + 10;
-    else
-      return -1;
-    v = v * base + d;
-  }
-  *out = v;
-  return 0;
-}
-
 // Sandbox a command by disallowing system calls in mask except when a
 // whitelisted path is supplied.
 int

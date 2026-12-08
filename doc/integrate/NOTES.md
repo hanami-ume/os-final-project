@@ -114,7 +114,7 @@
 | `task1-slow-orig-cpu3`（`--slow`） | `SCHED=orig CPUS=3` | bigfile |
 
 ```bash
-./grade-lab-integrate            # 32 项，约 10 分钟
+./grade-lab-integrate            # 33 项，约 10 分钟
 ./grade-lab-integrate --slow     # 加上 bigfile
 ```
 
@@ -122,7 +122,7 @@
 
 - 编译：默认、`SCHED=percpu`、`SUPERPAGE=0`、`PANICTEST=1` 均通过（`-Werror`）。
 - `./grade-lab-sched`：**218/218**（复核修改了 `sched_core.c`、`sched_percpu.c`，调度测试全部保持通过；全套约 13 分钟）。
-- `./grade-lab-integrate`：**32/32**（逐套跑过；全套连跑一次约 5 分钟，其中 `rwlktest` 在 percpu/4 核下出现过 1 次 `3/4`）。
+- `./grade-lab-integrate`：**33/33**（复核后增加 `trace_high`）（逐套跑过；全套连跑一次约 5 分钟，其中 `rwlktest` 在 percpu/4 核下出现过 1 次 `3/4`）。
 - `rwlktest` 偶发 `3/4` 的原因（复核后定位）：失败都是 "reader sneaked ahead of second waiting writer"（`kernel/spinlock.c` 多写者优先一步）。这一步让 CPU 3 先 `long_delay()` 两次，假设这段时间内 CPU 1 已经进入 `write_acquire()`，然后 CPU 3 以读者身份请求锁、期望排在两个写者之后。我们的 `write_acquire()` 第一步就把 `writers` 加 1，因此读者只可能越过"还没调用 `write_acquire()`"的写者；当宿主机把 CPU 1 对应的 QEMU vCPU 线程挂起几毫秒时，CPU 1 确实还没到达，读者先拿到锁是正确行为。连跑统计约 1/17 出现。`grade-lab-integrate` 对 `task1-orig-cpu4`、`task1-percpu-cpu4` 两个套件最多重试 3 次，重试后通过时在结果行注明 `on attempt k`；连续 3 次失败才算失败（按 1/17 估算概率约 2×10⁻⁴）。
 - `./test-xv6.py copyin`（单项 usertests）通过；`./test-xv6.py --test-timeout 5 writebig` 在 5 秒时报 `FAIL: test writebig ran longer than 5s`，单项超时机制有效。
 - 每个提交都能单独编译（`make kernel/kernel fs.img`）。

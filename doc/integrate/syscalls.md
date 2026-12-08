@@ -51,7 +51,7 @@
 
 | 编号 | 名称 | 用户态原型 | 来源 Lab | 实现位置 | 测试程序 |
 |---|---|---|---|---|---|
-| 30 | `trace` | `int trace(int);` | `lab3` / `xv6-labs-2026` (`syscall`) | `kernel/sysproc.c`, `kernel/syscall.c` | `trace` |
+| 30 | `trace` | `int trace(uint64);`（64 位掩码，`trace 0x20000000000 …` 可跟踪 41 号 symlink） | `lab3` / `xv6-labs-2026` (`syscall`) | `kernel/sysproc.c`, `kernel/syscall.c` | `trace` |
 | 31 | `sysinfo` | `int sysinfo(struct sysinfo *);` | `lab3` / `xv6-labs-2026` (`syscall`) | `kernel/sysproc.c`, `kernel/kalloc.c`, `kernel/proc.c` | `sysinfotest` |
 | 32 | `interpose` | `int interpose(uint64 mask, const char *path);`（64 位掩码：第 n 位屏蔽 n 号调用，30–42 也能屏蔽） | `lab3`（掩码）+ 补全（白名单/防逃逸/软链接解析） | `kernel/sysproc.c`, `kernel/syscall.c`, `kernel/sysfile.c`, `kernel/fs.c` | `sandbox`, `sbtest` |
 | 33 | `sigalarm` | `int sigalarm(int, void (*handler)());` | `lab5` (`traps`) | `kernel/sysproc.c`, `kernel/trap.c`, `kernel/proc.c` | `alarmtest`, `alarmextra` |

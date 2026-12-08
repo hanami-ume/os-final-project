@@ -170,7 +170,7 @@ make fmt && git diff --exit-code                  # 格式
 ### 6.3 每完成一大块（4.x）跑一次完整回归
 
 ```bash
-./grade-lab-integrate                             # 任务一的测试程序（32 项，约 10 分钟）
+./grade-lab-integrate                             # 任务一的测试程序（33 项，约 10 分钟）
 ./test-xv6.py usertests                           # 完整 usertests（默认 SCHED=orig）
 ./grade-lab-sched                                 # 全部调度测试（较慢）
 ./grade-lab-sched -p percpu --usertests           # percpu + usertests，1 核与 3 核
@@ -194,11 +194,11 @@ make fmt && git diff --exit-code                  # 格式
 - `sources.md`：来源盘点（第 2 节）。
 - `syscalls.md`：系统调用总表（第 5 节）。
 - `layout.md`：模块与文件对照（第 7 节）。
-- `NOTES.md`：每项移植的适配点、遇到的冲突与解决方法、测试结果（通过数 / 截图位置）。报告"2.3.1 任务一"直接从这里取材。报告草稿在 `report-figures` 分支（PR #10）的 `doc/report-task2.md`，其中任务一部分目前写着"待补充"。
+- `NOTES.md`：每项移植的适配点、遇到的冲突与解决方法、测试结果（通过数 / 截图位置）。报告"2.3.1 任务一"直接从这里取材。报告正文在 `doc/report.md`（任务一、任务二），验收演示步骤见 `doc/integrate/demo.md`。
 
 ## 9. 完成清单（对照课件任务 1）
 
-状态（第二轮复核后）：功能全部移植，`./grade-lab-integrate` 32/32；长测试（完整 usertests、bigfile、rwlktest 失败率）在本地跑，见 [`doc/integrate/NOTES.md`](doc/integrate/NOTES.md) §4.4。
+状态（第二轮复核后）：功能全部移植，`./grade-lab-integrate` 33/33；长测试（完整 usertests、bigfile、rwlktest 失败率）在本地跑，见 [`doc/integrate/NOTES.md`](doc/integrate/NOTES.md) §4.4。
 
 - [x] 统一目录结构，模块说明（`layout.md`）
 - [x] Makefile 完整，测试程序全部在 UPROGS 中（`LAB_TEST_PROGS`）

@@ -47,6 +47,10 @@ TESTS = {
     # syscall lab
     "trace": T("trace", "trace 32 grep hello README",
                r"^\d+: syscall read -> \d+", r"^(trace: .*|exec .* failed)$"),
+    # Bit 41 needs the 64-bit trace mask (an int mask stops at syscall 31).
+    "trace_high": T("trace_high", "trace 0x20000000000 ln -s README trlink",
+                    r"^\d+: syscall symlink -> 0",
+                    r"^(trace: .*|exec .* failed|symlink .*failed)$"),
     "sysinfotest": T("sysinfotest", "sysinfotest",
                      r"^OK \(freemem=\d+, nproc=\d+\)", r"^(.*failed.*)$"),
     "sandbox_getpid": T("sandbox_getpid",
@@ -113,7 +117,7 @@ def suite(name, policy, cpus, names, make=None):
     return Suite(name, policy, cpus, "sbtest", [TESTS[n] for n in names], make)
 
 
-ALL = ["trace", "sysinfotest", "sandbox_getpid", "sandbox_fork",
+ALL = ["trace", "trace_high", "sysinfotest", "sandbox_getpid", "sandbox_fork",
        "sandbox_escape", "sandbox_path", "sandbox_symlink", "sandbox_highmask",
        "bttest", "alarmtest", "alarmextra", "pgtbltest", "pgtblextra",
        "cowtest", "cowextra", "kalloctest", "itablerwtest", "symlinktest",

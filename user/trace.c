@@ -13,7 +13,14 @@ main(int argc, char *argv[])
     exit(1);
   }
 
-  if (trace(atoi(argv[1])) < 0) {
+  // 64-bit mask: system calls 32..42 (sandbox, alarm, symlink, ...) are
+  // traceable too, e.g. "trace 0x20000000000 symlinktest" traces symlink.
+  uint64 mask;
+  if (parsemask(argv[1], &mask) < 0) {
+    fprintf(2, "trace: bad mask %s\n", argv[1]);
+    exit(1);
+  }
+  if (trace(mask) < 0) {
     fprintf(2, "trace: trace failed\n");
     exit(1);
   }
