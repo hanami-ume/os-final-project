@@ -98,6 +98,7 @@
 | 5 | **`bttest` 名存实亡** | 第一轮为避免刷屏去掉了 `sys_pause()` 中的 `backtrace()`，而 MIT 的 `bttest` 只是 `pause(1)`，于是它什么都不测 | 新增系统调用 42 `kbacktrace`：`kbacktrace(0)` 打印本次系统调用的内核回溯并返回帧数，`bttest` 要求 ≥3 帧（`sys_kbacktrace`、`syscall`、`usertrap`）；`backtrace()` 改为返回帧数。演示 panic 回溯：`make qemu PANICTEST=1` 后运行 `bttest panic`（默认编译不开，普通程序不能让内核 panic） |
 | 6 | **CI 格式检查失败** | `make fmt && git diff --exit-code` 有 11 个文件不一致 | 用 clang-format 20 执行 `make fmt` |
 | 7 | **`test-xv6.py` 超时** | `FSSIZE=200000` 后 `writebig` 单项几分钟，整体 300s/600s 上限必超 | 改为每个 usertests 测试单独计时（看到新的 `test <name>: ` 就重新计时），另有整体上限，见 `test-xv6.py` 的 `monitor()`；单项上限可用 `--test-timeout` 调整 |
+| 8 | **`test-xv6.py crash` 在机器负载高时误报** | CI 中 `forphan`/`dorphan` 报 `overall timeout of 30s`、`match failed ('wait',)`，日志恢复报 `match failed ('f5',)`；本地给 4 个核加满负载可复现 | `QEMU()` 只等 1 秒就输入命令，shell 还没起来，输出与提示符同行：`$ wait for kill and reclaim 50`，而 `re.match('wait')` 要求行首匹配。与内核无关。匹配规则改为允许行首有若干个 `$ ` 提示符（`test-xv6.py` 的 `PROMPT`） |
 
 ### 4.2 新增：任务一一键测试 `grade-lab-integrate`
 

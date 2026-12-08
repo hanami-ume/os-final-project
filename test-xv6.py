@@ -167,21 +167,26 @@ def recover_log():
     ok = q.match('^recovering', exit=False)
     if ok:
         q.cmd("ls\n")
-        q.monitor('f5', timeout=30)
+        q.monitor(PROMPT + 'f5', timeout=30)
     q.stop()
     return ok
+
+# The command is typed before the shell is up (QEMU() waits only 1s), so on
+# a slow or loaded machine its output can share a line with the "$ "
+# prompt: "$ wait for kill and reclaim 50". Allow prompts before it.
+PROMPT = r'^(\$ )*'
 
 def forphan():
     q = QEMU(True)
     q.cmd("forphan\n")
-    q.monitor('wait', timeout=30)
+    q.monitor(PROMPT + 'wait', timeout=30)
     q.crash()
     q.stop()
 
 def dorphan():
     q = QEMU(True)
     q.cmd("dorphan\n")
-    q.monitor('wait', timeout=30)
+    q.monitor(PROMPT + 'wait', timeout=30)
     q.crash()
     q.stop()
 
