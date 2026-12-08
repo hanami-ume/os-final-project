@@ -20,6 +20,7 @@
 | [doc/lab10-task2.md](doc/lab10-task2.md) | OS Lab 10 任务 2 方案 A（每 CPU MLFQ）：要求与实现、测试对照，验收演示 |
 | [AGENT.md](AGENT.md) | OS Lab 10 任务 1（集成各次 lab）的工作指南与完成清单 |
 | [doc/integrate/](doc/integrate/) | 任务 1：来源盘点 `sources.md`、系统调用表 `syscalls.md`、模块划分 `layout.md`、整合与复核记录 `NOTES.md` |
+| [doc/report.md](doc/report.md) | 期末实验报告（第 1 章、2.1、2.2、2.3.1 任务一、2.3.2 任务二），含截图清单；验收演示步骤见 [doc/integrate/demo.md](doc/integrate/demo.md) |
 
 ## 环境
 
