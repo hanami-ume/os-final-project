@@ -15,7 +15,7 @@
 | `65166fc` | 移植 per-CPU `kalloc` + 两轮偷取、自旋锁统计/`statistics` 设备与 `cpupin`（39） | 物理内存与锁统计 |
 | `3ec70d1` | 移植 COW `fork`，并使用独立原子物理页引用计数数组与 per-CPU `kalloc` 协同 | 写时复制 |
 | `b395f08` | 移植写者优先 `rwspinlock` 原语、`rwlktest`（40），并将 `itable.lock` 改造为读写锁 | 读写锁与 `itable` |
-| `74d75ed` | 移植双级间接块（`NDIRECT=11`, `NDOUBLE=16384`, `MAXFILE=65803`, `FSSIZE=200000`） | 大文件 |
+| `74d75ed` | 移植双级间接块（`NDIRECT=11`, `NDOUBLE=65536`, `MAXFILE=65803`, `FSSIZE=200000`） | 大文件 |
 | `0f4482e` | 移植迭代解析 `symlink`（41、`NSYMLINK=10`、`O_NOFOLLOW`）与软链接解析后沙箱路径校验 | 软链接与沙箱联动 |
 
 ---
